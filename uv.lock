@@ -8,6 +8,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "stringency-bulkrna",
     "stringency-plugins",
     "stringency-singlecell",
 ]
@@ -976,8 +977,8 @@ wheels = [
 
 [[package]]
 name = "stringency"
-version = "0.2.33"
-source = { git = "https://github.com/santangelo-lab/stringency?tag=v0.2.33#62f80dee44143175ece6b31b7e5f26fae7232526" }
+version = "0.2.44"
+source = { git = "https://github.com/santangelo-lab/stringency?tag=v0.2.44#029bd7a96d07ca762806545f49f5bb4f59852f05" }
 dependencies = [
     { name = "blake3" },
     { name = "jinja2" },
@@ -987,6 +988,21 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rich" },
     { name = "typer" },
+]
+
+[[package]]
+name = "stringency-bulkrna"
+version = "0.1.0"
+source = { editable = "plugins/stringency-bulkrna" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "stringency" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.7" },
+    { name = "stringency", git = "https://github.com/santangelo-lab/stringency?tag=v0.2.44" },
 ]
 
 [[package]]
@@ -1001,6 +1017,7 @@ dev = [
     { name = "pyarrow" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "stringency-bulkrna" },
     { name = "stringency-singlecell" },
 ]
 
@@ -1013,6 +1030,7 @@ dev = [
     { name = "pyarrow", specifier = ">=25.0.1" },
     { name = "pytest", specifier = ">=8.2" },
     { name = "ruff", specifier = ">=0.5" },
+    { name = "stringency-bulkrna", editable = "plugins/stringency-bulkrna" },
     { name = "stringency-singlecell", editable = "plugins/stringency-singlecell" },
 ]
 
@@ -1038,7 +1056,7 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'extractors'", specifier = ">=17" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "stringency", git = "https://github.com/santangelo-lab/stringency?tag=v0.2.33" },
+    { name = "stringency", git = "https://github.com/santangelo-lab/stringency?tag=v0.2.44" },
 ]
 provides-extras = ["extractors"]
 
