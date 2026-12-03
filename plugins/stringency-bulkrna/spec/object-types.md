@@ -1,13 +1,12 @@
 # Object types
 
-Three types have an extractor (the README's table). The rest are plain: the engine hashes
-them and no predicate reads inside them.
+Seven types have an extractor (the README's table): the three the predicates read, and the
+four a study declares as raw inputs (`fastq_dir`, `genome_fasta`, `gene_annotation`,
+`transgene_fasta`), since the engine accepts a declared input only of a type the plugin can
+read. The rest are plain: the engine hashes them and no predicate reads inside them.
 
 | plain type | what it is |
 |---|---|
-| `fastq_dir` | the directory holding a study's FASTQ files; the sample table names files inside it |
-| `genome_fasta`, `gene_annotation` | the reference a study declares as inputs (FASTA, GTF; gzip accepted); the study chooses them, the method fixes none |
-| `transgene_fasta` | optional extra sequences appended to the genome (a construct, spike-ins) |
 | `nfcore_results` | the alignment pipeline's published directory: BAMs, bigWigs, Salmon output, MultiQC |
 | `rank_files` | a directory of `<contrast>.rnk` files for GSEA preranked |
 | `table`, `json`, `text`, `figure`, `figures` | as in every method |

@@ -68,6 +68,11 @@ def echo(
                     f"{lvl} {max(v.values(), default=0)}" for lvl, v in levels.items()
                 )
                 parts.append(f"{factor}: {sizes}")
+        elif summary.get("type") == "fastq_dir":
+            parts.append(f"{dom.get('n_fastq')} FASTQ files, {dom.get('total_gb')} GB ({name})")
+        elif summary.get("type") == "gene_annotation":
+            build = dom.get("genome_build") or "no build named in the file"
+            parts.append(f"annotation {name}: {dom.get('flavor')} dialect, {build}")
         elif summary.get("type") == "counts_matrix":
             parts.append(f"{summary.get('n_obs')} genes by {dom.get('n_samples')} samples ({name})")
     library = getattr(design, "library_type", None)

@@ -2,8 +2,9 @@
 
 Object types: `sample_table` (the sample sheet: one row per sample, its FASTQ files and the
 design's columns), `counts_matrix` (genes by samples), `analysis_summary` (the facts a module
-writes for the predicates). FASTQ files, references, BAMs and result directories are plain
-types with no extractor (spec/object-types.md). The predicates are in spec/predicates.md; each
+writes for the predicates), and the declared inputs `fastq_dir`, `genome_fasta`,
+`gene_annotation` and `transgene_fasta`. BAMs and result directories are plain types with no
+extractor (spec/object-types.md). The predicates are in spec/predicates.md; each
 reads the proposed parameters, the declared design and the facts, never the data.
 
 0.1.0 (2026-12-03): first release, written with `stringency-rnaseq` (pipelines
@@ -33,6 +34,12 @@ _EXTRACTORS = {
     "sample_table": "bulk.sample_table@1",
     "counts_matrix": "bulk.counts_matrix@1",
     "analysis_summary": "bulk.analysis_summary@1",
+    # what a study declares beside its sample table: an input's type must be one the plugin
+    # can read, so each has a small extractor that describes the file without scanning it
+    "fastq_dir": "bulk.fastq_dir@1",
+    "genome_fasta": "bulk.genome_fasta@1",
+    "gene_annotation": "bulk.gene_annotation@1",
+    "transgene_fasta": "bulk.transgene_fasta@1",
 }
 
 PLUGIN = Plugin(

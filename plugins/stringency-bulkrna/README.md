@@ -27,8 +27,14 @@ handling and quantification all follow from how the library was made:
 | `counts_matrix` | TSV of genes by samples, gene id first, optional `gene_name`, `gene_biotype` | `bulk.counts_matrix@1` | genes, sample names, library sizes; no `fields.columns`, so init looks for no design column in it |
 | `analysis_summary` | JSON object of facts a module wrote | `bulk.analysis_summary@1` | the facts that are numbers, text or booleans (a list is written as `;`-separated text) |
 
-FASTQ files, reference FASTA and GTF, BAM and result directories, tables and figures are plain
-types with no extractor (`spec/object-types.md`).
+| `fastq_dir` | the directory of a study's FASTQ files | `bulk.fastq_dir@1` | file names, count, total size |
+| `genome_fasta`, `transgene_fasta` | a FASTA, gzip accepted | `bulk.genome_fasta@1`, `bulk.transgene_fasta@1` | size, the first sequence name; every name when the file is under 50 MB |
+| `gene_annotation` | a GTF, gzip accepted | `bulk.gene_annotation@1` | the dialect (`ensembl`, `gencode`, `other`), the genome build its header names |
+
+A declared input's type must be one the plugin can read, which is why the reference files and
+the reads directory have extractors; they describe the file and scan no sequence. BAM and
+result directories, tables and figures are plain types with no extractor
+(`spec/object-types.md`).
 
 ## Predicates
 
