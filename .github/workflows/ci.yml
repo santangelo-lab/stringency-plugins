@@ -15,6 +15,6 @@ jobs:
       - run: uv sync --all-groups
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy plugins/stringency-singlecell/src
+      - run: uv run mypy plugins/stringency-singlecell/src plugins/stringency-bulkrna/src
       # tests marked institutional need the lab's data or a method checkout and skip here
       - run: uv run pytest -q -rs

@@ -1,0 +1,593 @@
+"""Bulk RNA-seq predicates (spec/predicates.md). Importing this module registers them.
+
+Each reads the proposed parameters, the declared design, the policy's ranges and the facts a
+module wrote into an `analysis_summary` object, and never the data. A fact that is absent or
+not a number is not judged, and the evidence says so. Every predicate has a must-fire and a
+must-pass case in `tests/test_predicates.py`.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from stringency.exit_codes import ConfigError
+from stringency.predicates import Disposition, GateContext, Verdict, predicate
+
+SOURCE = "stringency-bulkrna"
+
+THREE_PRIME = ("plasmidsaurus_3prime",)
+TEST = ["test_bulk_de"]
+
+
+# ---- helpers --------------------------------------------------------------------------------
+
+
+def _facts(ctx: GateContext) -> dict[str, Any]:
+    """The facts of every `analysis_summary` in the state, a later step's over an earlier's."""
+    out: dict[str, Any] = {}
+    for obj in ctx.state.objects.values():
+        if obj.type == "analysis_summary":
+            dom = obj.summary.get("domain", {})
+            if isinstance(dom, dict):
+                out.update(dom)
+    return out
+
+
+def _num(v: Any) -> float | None:
+    try:
+        return None if v is None or isinstance(v, bool) else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _band(ctx: GateContext, key: str) -> list[float] | None:
+    """The policy range for `key` under the project's profile, if the policy declares one."""
+    try:
+        return ctx.policy.range_for(key, ctx.project.profile)
+    except ConfigError:
+        return None
+
+
+def _floor(ctx: GateContext, key: str, default: float) -> float:
+    b = _band(ctx, key)
+    return float(b[0]) if b else default
+
+
+def _ceiling(ctx: GateContext, key: str, default: float) -> float:
+    b = _band(ctx, key)
+    return float(b[1]) if b else default
+
+
+def _names(v: Any) -> set[str]:
+    """A list of names written as text, separated by `;` or `,`."""
+    return {s.strip() for s in str(v or "").replace(";", ",").split(",") if s.strip()}
+
+
+def _library_type(ctx: GateContext) -> str:
+    design = ctx.state.design if isinstance(ctx.state.design, dict) else {}
+    return str(design.get("library_type") or getattr(ctx.design, "library_type", "") or "")
+
+
+def _not_judged(why: str) -> Verdict:
+    return Verdict(False, None, {"judged": False, "why": why})
+
+
+def _count_fact(
+    ctx: GateContext, count_key: str, names_key: str, sentence: str, **more: Any
+) -> Verdict:
+    """Fire when the count fact is above zero; the reason names the samples."""
+    facts = _facts(ctx)
+    n = _num(facts.get(count_key))
+    if n is None:
+        return _not_judged(f"no fact {count_key}")
+    ev = {count_key: int(n), names_key: facts.get(names_key, ""), **more}
+    if n > 0:
+        return Verdict(True, f"{int(n)} {sentence}: {facts.get(names_key, '')}".rstrip(": "), ev)
+    return Verdict(False, None, ev)
+
+
+# ---- reads ----------------------------------------------------------------------------------
+
+
+@predicate(
+    id="bulk.library_type_mismatch",
+    version=1,
+    scope=["inspect_reads"],
+    phase="post",
+    default=Disposition.BLOCK,
+    covers=["inspect_reads.*"],
+    source=SOURCE,
+)
+def library_type_mismatch(ctx: GateContext) -> Verdict:
+    """The reads are not what the design declares: the library type read from the FASTQ files
+    (`library_type_detected`: paired files, or single files with a UMI in the read name) differs
+    from the declared one, a sample's files disagree with the others' (`n_layout_mismatch`), or
+    a file could not be read (`n_unreadable_fastq`). Everything downstream (trimming, UMI
+    deduplication, length correction) follows the declared type, so this stops the run."""
+    facts = _facts(ctx)
+    detected = str(facts.get("library_type_detected") or "")
+    if not detected:
+        return _not_judged("no fact library_type_detected")
+    declared = str(facts.get("library_type_declared") or _library_type(ctx))
+    bad_layout = _num(facts.get("n_layout_mismatch")) or 0
+    unreadable = _num(facts.get("n_unreadable_fastq")) or 0
+    ev = {
+        "declared": declared,
+        "detected": detected,
+        "n_layout_mismatch": int(bad_layout),
+        "samples_layout_mismatch": facts.get("samples_layout_mismatch", ""),
+        "n_unreadable_fastq": int(unreadable),
+    }
+    if unreadable > 0:
+        return Verdict(True, f"{int(unreadable)} FASTQ file(s) could not be read", ev)
+    if bad_layout > 0:
+        return Verdict(True, f"{int(bad_layout)} sample(s) differ in layout from the rest", ev)
+    if detected != declared:
+        return Verdict(True, f"the design declares {declared}; the reads look like {detected}", ev)
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.protocol_param_mismatch",
+    version=1,
+    scope=["qc_reads", "align_quantify"],
+    phase="pre",
+    default=Disposition.BLOCK,
+    covers=["align_quantify.preset", "align_quantify.with_umi", "qc_reads.preset"],
+    source=SOURCE,
+)
+def protocol_param_mismatch(ctx: GateContext) -> Verdict:
+    """A proposed setting contradicts the declared library type. A 3' end-counting library
+    with UMIs needs UMI deduplication (position alone cannot tell a PCR copy from a second
+    molecule when every read starts at the same place) and no transcript-length correction (one
+    read per molecule whatever the length); a full-length library needs the correction. Fires
+    on a `preset` that names the other type, `with_umi: false` or a missing
+    `--noLengthCorrection` on a 3' library, and `--noLengthCorrection` on a full-length one.
+    `default` and empty values follow the declared type and are not judged."""
+    library = _library_type(ctx)
+    if not library:
+        return _not_judged("the design declares no library_type")
+    p = ctx.action.parameters
+    three_prime = library in THREE_PRIME
+    preset = str(p.get("preset") or "default")
+    umi = str(p.get("with_umi") if p.get("with_umi") is not None else "default").lower()
+    salmon = str(p.get("extra_salmon_quant_args") or "")
+    salmon = "" if salmon == "default" else salmon
+    ev = {"library_type": library, "preset": preset, "with_umi": umi, "salmon_args": salmon}
+    if preset not in ("default", library):
+        return Verdict(True, f"preset {preset} proposed for a {library} library", ev)
+    if three_prime and umi == "false":
+        return Verdict(True, "UMI deduplication switched off for a 3' library with UMIs", ev)
+    if three_prime and salmon and "--noLengthCorrection" not in salmon:
+        return Verdict(True, "Salmon's length correction left on for a 3' library", ev)
+    if not three_prime and "--noLengthCorrection" in salmon:
+        return Verdict(
+            True, "Salmon's length correction switched off for a full-length library", ev
+        )
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.read_qc_failed",
+    version=1,
+    scope=["review_reads"],
+    phase="post",
+    default=Disposition.FLAG,
+    covers=["review_reads.*"],
+    source=SOURCE,
+)
+def read_qc_failed(ctx: GateContext) -> Verdict:
+    """A sample warns or fails on its reads (depth, quality, reads lost to trimming) before
+    anything is aligned: a person sees it and says whether it goes on. Facts `n_read_qc_fail`,
+    `n_read_qc_warn` and the sample names."""
+    facts = _facts(ctx)
+    fail, warn = _num(facts.get("n_read_qc_fail")), _num(facts.get("n_read_qc_warn"))
+    if fail is None and warn is None:
+        return _not_judged("no read QC facts")
+    ev = {
+        "n_fail": int(fail or 0),
+        "n_warn": int(warn or 0),
+        "samples_fail": facts.get("samples_read_qc_fail", ""),
+        "samples_warn": facts.get("samples_read_qc_warn", ""),
+    }
+    if (fail or 0) > 0 or (warn or 0) > 0:
+        said = f"{ev['n_fail']} sample(s) fail and {ev['n_warn']} warn on read QC"
+        return Verdict(True, said, ev)
+    return Verdict(False, None, ev)
+
+
+# ---- samples --------------------------------------------------------------------------------
+
+
+@predicate(
+    id="bulk.group_size_after_qc",
+    version=1,
+    scope=["review_reads", "qc_samples", "normalize_counts"],
+    phase="post",
+    default=Disposition.BLOCK,
+    covers=["normalize_counts.exclude_samples", "align_quantify.exclude_samples"],
+    source=SOURCE,
+)
+def group_size_after_qc(ctx: GateContext) -> Verdict:
+    """Leaving out the samples that failed QC leaves a declared group with too few replicates:
+    `min_group_size_after_qc` below the floor, policy `ranges.bulk.min_replicates[<band>][0]`,
+    else 3. The run stops before more is computed for a comparison it cannot support. A study
+    with no declared factor writes no such fact and is not judged."""
+    facts = _facts(ctx)
+    n = _num(facts.get("min_group_size_after_qc"))
+    if n is None:
+        return _not_judged("no fact min_group_size_after_qc (no declared groups)")
+    floor = _floor(ctx, "bulk.min_replicates", 3.0)
+    ev = {
+        "min_group_size_after_qc": int(n),
+        "smallest_group": facts.get("smallest_group_after_qc", ""),
+        "floor": floor,
+    }
+    if n < floor:
+        said = (
+            f"group {ev['smallest_group']} keeps {int(n)} sample(s) after QC, "
+            f"below {floor:g} replicates"
+        )
+        return Verdict(True, said, ev)
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.sample_dropped",
+    version=1,
+    scope=["qc_samples"],
+    phase="post",
+    default=Disposition.FLAG,
+    covers=["align_quantify.*"],
+    source=SOURCE,
+)
+def sample_dropped(ctx: GateContext) -> Verdict:
+    """A sample sent to alignment is absent from the count matrix: the alignment pipeline
+    skipped it (too few reads after trimming, too few mapped) without failing."""
+    return _count_fact(
+        ctx, "n_samples_dropped", "samples_dropped", "sample(s) absent from the counts"
+    )
+
+
+@predicate(
+    id="bulk.sample_qc_failed",
+    version=1,
+    scope=["qc_samples"],
+    phase="post",
+    default=Disposition.FLAG,
+    covers=["qc_samples.*"],
+    source=SOURCE,
+)
+def sample_qc_failed(ctx: GateContext) -> Verdict:
+    """A sample warns or fails after alignment: reads assigned to genes, the uniquely mapped
+    and unmapped fractions, the fraction kept after UMI deduplication, ribosomal RNA, genes
+    detected. Facts `n_sample_qc_fail`, `n_sample_qc_warn` and the sample names."""
+    facts = _facts(ctx)
+    fail, warn = _num(facts.get("n_sample_qc_fail")), _num(facts.get("n_sample_qc_warn"))
+    if fail is None and warn is None:
+        return _not_judged("no sample QC facts")
+    ev = {
+        "n_fail": int(fail or 0),
+        "n_warn": int(warn or 0),
+        "samples_fail": facts.get("samples_sample_qc_fail", ""),
+        "samples_warn": facts.get("samples_sample_qc_warn", ""),
+    }
+    if (fail or 0) > 0 or (warn or 0) > 0:
+        said = f"{ev['n_fail']} sample(s) fail and {ev['n_warn']} warn on alignment QC"
+        return Verdict(True, said, ev)
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.strandedness_mismatch",
+    version=1,
+    scope=["qc_samples"],
+    phase="post",
+    default=Disposition.FLAG,
+    covers=["align_quantify.strandedness"],
+    source=SOURCE,
+)
+def strandedness_mismatch(ctx: GateContext) -> Verdict:
+    """A sample's strandedness read from its alignments disagrees with what was declared or
+    inferred from its reads, or cannot be determined (often genomic DNA)."""
+    return _count_fact(
+        ctx,
+        "n_strand_mismatch",
+        "samples_strand_mismatch",
+        "sample(s) with a strandedness that disagrees or is undetermined",
+    )
+
+
+@predicate(
+    id="bulk.sample_outlier",
+    version=1,
+    scope=["normalize_counts"],
+    phase="post",
+    default=Disposition.FLAG,
+    covers=["normalize_counts.exclude_samples"],
+    source=SOURCE,
+)
+def sample_outlier(ctx: GateContext) -> Verdict:
+    """A sample sits apart from the rest of its group on the normalised counts (the module's
+    rule over within-group correlation). A person decides whether it stays; code never drops it."""
+    return _count_fact(
+        ctx, "n_outlier_samples", "samples_outlier", "sample(s) apart from their group"
+    )
+
+
+@predicate(
+    id="bulk.failed_sample_retained",
+    version=1,
+    scope=["normalize_counts", "test_bulk_de"],
+    phase="pre",
+    default=Disposition.BLOCK,
+    covers=["normalize_counts.exclude_samples", "normalize_counts.keep_failed_samples"],
+    source=SOURCE,
+)
+def failed_sample_retained(ctx: GateContext) -> Verdict:
+    """A sample that failed QC would go on without a person having said so. Before
+    normalisation: a name in the fact `samples_fail` that is in neither `exclude_samples` nor
+    `keep_failed_samples`. Before a test: `n_failed_samples_unreviewed` above zero (the design
+    check's count of failed samples in the table with no recorded decision)."""
+    facts = _facts(ctx)
+    p = ctx.action.parameters
+    if ctx.action.operation == "normalize_counts":
+        failed = _names(facts.get("samples_fail"))
+        decided = _names(p.get("exclude_samples")) | _names(p.get("keep_failed_samples"))
+        left = sorted(failed - decided)
+        ev = {"samples_fail": sorted(failed), "undecided": left}
+        if left:
+            said = f"{len(left)} failed sample(s) neither excluded nor kept by name"
+            return Verdict(True, f"{said}: {', '.join(left)}", ev)
+        return Verdict(False, None, ev)
+    return _count_fact(
+        ctx,
+        "n_failed_samples_unreviewed",
+        "failed_samples_unreviewed",
+        "failed sample(s) in the table with no recorded decision",
+    )
+
+
+# ---- the test -------------------------------------------------------------------------------
+
+
+@predicate(
+    id="bulk.de_method_sample_size",
+    version=1,
+    scope=TEST,
+    phase="pre",
+    default=Disposition.FLAG,
+    covers=["test_bulk_de.method"],
+    source=SOURCE,
+)
+def de_method_sample_size(ctx: GateContext) -> Verdict:
+    """The test does not suit the group sizes. DESeq2 proposed when the smallest group of any
+    contrast (`min_group_size`) is at or above the ceiling, policy
+    `ranges.bulk.deseq2_group_size[<band>][1]`, else 30: negative binomial methods exceed their
+    nominal false discovery rate on population-scale groups, where outlier samples break the
+    model (Li et al. 2022, Genome Biology 23:79), and limma-voom is the alternative. Or
+    limma-voom proposed when the smallest group is below the floor,
+    `ranges.bulk.voom_group_size[<band>][0]`, else 4: its variance estimates are weak on two or
+    three replicates (Schurch et al. 2016, RNA 22:839), and DESeq2 is the alternative."""
+    n = _num(_facts(ctx).get("min_group_size"))
+    method = str(ctx.action.parameters.get("method") or "deseq2")
+    if n is None:
+        return _not_judged("no fact min_group_size")
+    ceiling = _ceiling(ctx, "bulk.deseq2_group_size", 30.0)
+    floor = _floor(ctx, "bulk.voom_group_size", 4.0)
+    ev = {
+        "method": method,
+        "min_group_size": int(n),
+        "deseq2_ceiling": ceiling,
+        "voom_floor": floor,
+    }
+    if method == "deseq2" and n >= ceiling:
+        said = (
+            f"DESeq2 proposed with {int(n)} samples in the smallest group (at or above "
+            f"{ceiling:g}); limma_voom is the alternative"
+        )
+        return Verdict(True, said, ev)
+    if method == "limma_voom" and n < floor:
+        said = (
+            f"limma-voom proposed with {int(n)} samples in the smallest group (below "
+            f"{floor:g}); deseq2 is the alternative"
+        )
+        return Verdict(True, said, ev)
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.low_replicates",
+    version=1,
+    scope=TEST,
+    phase="pre",
+    default=Disposition.FLAG,
+    covers=["test_bulk_de.*"],
+    source=SOURCE,
+)
+def low_replicates(ctx: GateContext) -> Verdict:
+    """A contrast has few replicates: `min_group_size` of two or more but below the floor,
+    policy `ranges.bulk.min_replicates[<band>][0]`, else 3. A person signs off the test."""
+    facts = _facts(ctx)
+    n = _num(facts.get("min_group_size"))
+    if n is None:
+        return _not_judged("no fact min_group_size")
+    floor = _floor(ctx, "bulk.min_replicates", 3.0)
+    ev = {
+        "min_group_size": int(n),
+        "smallest_group": facts.get("smallest_group", ""),
+        "floor": floor,
+    }
+    if 2 <= n < floor:
+        said = f"group {ev['smallest_group']} has {int(n)} replicates, below {floor:g}"
+        return Verdict(True, said, ev)
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.unreplicated_contrast",
+    version=1,
+    scope=TEST,
+    phase="pre",
+    default=Disposition.BLOCK,
+    covers=["test_bulk_de.*"],
+    source=SOURCE,
+)
+def unreplicated_contrast(ctx: GateContext) -> Verdict:
+    """A contrast has a group of one sample (or none): no dispersion can be estimated for it,
+    so no test is run. Fold changes of such a pair are a description, not a result."""
+    facts = _facts(ctx)
+    n = _num(facts.get("min_group_size"))
+    if n is None:
+        return _not_judged("no fact min_group_size")
+    ev = {"min_group_size": int(n), "smallest_group": facts.get("smallest_group", "")}
+    if n < 2:
+        return Verdict(True, f"group {ev['smallest_group']} has {int(n)} sample(s)", ev)
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.covariate_omission",
+    version=1,
+    scope=TEST,
+    phase="pre",
+    default=Disposition.FLAG,
+    covers=["test_bulk_de.covariates"],
+    source=SOURCE,
+)
+def covariate_omission(ctx: GateContext) -> Verdict:
+    """The design declares a batch variable and the model does not carry it: `covariates` holds
+    neither the word `batch` (the module's token for the declared batch) nor the variable's
+    name. The person says whether it is confounded with the groups or belongs in the model."""
+    declared = [str(b) for b in (ctx.design.batch or [])]
+    if not declared:
+        return Verdict(False, None, {"declared_batch": []})
+    terms = _names(ctx.action.parameters.get("covariates"))
+    missing = [] if "batch" in terms else [b for b in declared if b not in terms]
+    ev = {"declared_batch": declared, "covariates": sorted(terms), "missing": missing}
+    if missing:
+        return Verdict(True, f"declared batch not in the model: {', '.join(missing)}", ev)
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.confounded_design",
+    version=1,
+    scope=TEST,
+    phase="pre",
+    default=Disposition.BLOCK,
+    covers=["test_bulk_de.covariates"],
+    source=SOURCE,
+)
+def confounded_design(ctx: GateContext) -> Verdict:
+    """The model matrix is not of full rank (`design_full_rank` false, written by the design
+    check): a covariate is nested in the tested groups, so their effects cannot be separated."""
+    facts = _facts(ctx)
+    full = facts.get("design_full_rank")
+    if not isinstance(full, bool):
+        return _not_judged("no fact design_full_rank")
+    ev = {"design_full_rank": full, "why": facts.get("rank_reason", "")}
+    if not full:
+        return Verdict(True, f"the model is not of full rank: {ev['why']}".rstrip(": "), ev)
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.multiple_comparison",
+    version=1,
+    scope=TEST,
+    phase="pre",
+    default=Disposition.BLOCK,
+    covers=["test_bulk_de.p_adjust", "test_bulk_de.fdr"],
+    source=SOURCE,
+)
+def multiple_comparison(ctx: GateContext) -> Verdict:
+    """No multiple-testing correction in effect: `p_adjust` none or off, or `fdr` of 1 or more."""
+    p = ctx.action.parameters
+    adjust = str(p.get("p_adjust") or "BH").lower()
+    fdr = _num(p.get("fdr"))
+    ev = {"p_adjust": adjust, "fdr": fdr}
+    if adjust in ("none", "off", "false") or (fdr is not None and fdr >= 1):
+        return Verdict(True, "no multiple-testing correction in effect", ev)
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.dispersion_fit_poor",
+    version=1,
+    scope=TEST,
+    phase="post",
+    default=Disposition.FLAG,
+    covers=["test_bulk_de.method"],
+    source=SOURCE,
+)
+def dispersion_fit_poor(ctx: GateContext) -> Verdict:
+    """The count model fits badly: DESeq2's parametric dispersion trend failed and the local
+    fit was used (`dispersion_fit_fallback` true), or the fraction of genes flagged as count
+    outliers (`outlier_gene_fraction`) is above the ceiling, policy
+    `ranges.bulk.outlier_gene_fraction[<band>][1]`, else 0.05."""
+    facts = _facts(ctx)
+    fallback = facts.get("dispersion_fit_fallback")
+    frac = _num(facts.get("outlier_gene_fraction"))
+    if not isinstance(fallback, bool) and frac is None:
+        return _not_judged("no dispersion facts")
+    ceiling = _ceiling(ctx, "bulk.outlier_gene_fraction", 0.05)
+    ev = {"dispersion_fit_fallback": fallback, "outlier_gene_fraction": frac, "ceiling": ceiling}
+    if fallback is True:
+        return Verdict(True, "the parametric dispersion fit failed; the local fit was used", ev)
+    if frac is not None and frac > ceiling:
+        return Verdict(True, f"{frac:.1%} of genes are count outliers, above {ceiling:.0%}", ev)
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.pvalue_distribution",
+    version=1,
+    scope=TEST,
+    phase="post",
+    default=Disposition.FLAG,
+    covers=["test_bulk_de.covariates", "test_bulk_de.method"],
+    source=SOURCE,
+)
+def pvalue_distribution(ctx: GateContext) -> Verdict:
+    """The p-values of a contrast are not shaped as a sound test's are (flat, or flat with a
+    peak near zero): `pvalue_hist_shape` is `hill` or `u_shape`, the module's rule over the
+    histogram, which points at a missing covariate or a wrong variance model."""
+    facts = _facts(ctx)
+    shape = str(facts.get("pvalue_hist_shape") or "")
+    if not shape:
+        return _not_judged("no fact pvalue_hist_shape")
+    ev = {"pvalue_hist_shape": shape, "contrasts": facts.get("pvalue_hist_contrasts", "")}
+    if shape in ("hill", "u_shape"):
+        return Verdict(True, f"p-value histogram is {shape} for {ev['contrasts']}".rstrip(), ev)
+    return Verdict(False, None, ev)
+
+
+@predicate(
+    id="bulk.global_shift",
+    version=1,
+    scope=TEST,
+    phase="post",
+    default=Disposition.FLAG,
+    covers=["test_bulk_de.*"],
+    source=SOURCE,
+)
+def global_shift(ctx: GateContext) -> Verdict:
+    """More than the ceiling of the tested genes are called in one direction in a contrast
+    (`max_one_direction_fraction`; policy `ranges.bulk.one_direction_fraction[<band>][1]`, else
+    0.5). Median-of-ratios and TMM normalisation assume most genes do not change; a global
+    shift breaks that, and the fold changes are then relative to a moving centre."""
+    facts = _facts(ctx)
+    frac = _num(facts.get("max_one_direction_fraction"))
+    if frac is None:
+        return _not_judged("no fact max_one_direction_fraction")
+    ceiling = _ceiling(ctx, "bulk.one_direction_fraction", 0.5)
+    ev = {
+        "max_one_direction_fraction": frac,
+        "contrast": facts.get("one_direction_contrast", ""),
+        "ceiling": ceiling,
+    }
+    if frac > ceiling:
+        said = f"{frac:.0%} of tested genes move one way in {ev['contrast']}, above {ceiling:.0%}"
+        return Verdict(True, said, ev)
+    return Verdict(False, None, ev)

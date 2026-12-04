@@ -6,12 +6,12 @@ teaches the engine a domain's vocabulary (object types and extractors, the desig
 predicates, controlled vocabularies, phrasing); it runs no analysis. Analyses live in method
 repositories, which depend on these plugins: `stringency-xenium-method` and
 `stringency-scrnaseq-scanpy-method` need `stringency-singlecell`;
-`stringency-plasmidsaurusRNAseq-method` (bulk RNA-seq) names no plugin yet.
+`stringency-rnaseq` (bulk RNA-seq) needs `stringency-bulkrna`.
 
 | plugin | domain | status |
 |---|---|---|
 | `plugins/stringency-singlecell` | single-cell and spatial (Xenium), droplet scRNA-seq | 0.10.4 (2026-11-11; its package floor is engine 0.2.19, its tests run against the engine tag pinned under `tool.uv.sources`): the object types, extractors, design schema, predicates, vocabularies and typed operations used by `stringency-xenium-method` (QC, upstream, the spatial layers and the open-mode tools) and by `stringency-scrnaseq-scanpy-method` (the scRNA-seq QC, PCA, normalisation and pseudobulk predicates). The version history is in its README; this row is updated at each tag |
-| `plugins/stringency-bulkrna` | bulk RNA-seq | not started (engine roadmap Lane B, dormant) |
+| `plugins/stringency-bulkrna` | bulk RNA-seq, FASTQ to differential expression | 0.1.0 (2026-12-03; engine 0.2.42 or later): the sample table, counts matrix and summary extractors, the design schema with `library_type`, and eighteen predicates for `stringency-rnaseq` |
 
 ## Develop
 
@@ -19,7 +19,7 @@ repositories, which depend on these plugins: `stringency-xenium-method` and
 uv sync
 uv run pytest          # tests marked institutional skip off the lab workstation, naming the path
 uv run ruff check .
-uv run mypy plugins/stringency-singlecell/src
+uv run mypy plugins/stringency-singlecell/src plugins/stringency-bulkrna/src
 ```
 
 `.github/workflows/ci.yml` runs the same on every push and pull request. The engine the tests

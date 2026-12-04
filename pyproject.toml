@@ -11,8 +11,9 @@ package = false
 members = ["plugins/*"]
 
 [tool.uv.sources]
-stringency = { git = "https://github.com/santangelo-lab/stringency", tag = "v0.2.33" }
+stringency = { git = "https://github.com/santangelo-lab/stringency", tag = "v0.2.44" }
 stringency-singlecell = { workspace = true }
+stringency-bulkrna = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -20,6 +21,7 @@ dev = [
     "ruff>=0.5",
     "mypy>=1.10",
     "stringency-singlecell",
+    "stringency-bulkrna",
     "pyarrow>=25.0.1",
     "h5py>=3.16.0",
 ]
