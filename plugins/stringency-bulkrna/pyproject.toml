@@ -1,6 +1,6 @@
 [project]
 name = "stringency-bulkrna"
-version = "0.1.1"
+version = "0.1.2"
 description = "stringency domain plugin for bulk RNA-seq: FASTQ to counts to differential expression"
 readme = "README.md"
 requires-python = ">=3.12"

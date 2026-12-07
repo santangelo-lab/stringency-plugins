@@ -20,6 +20,18 @@ true, false, or null when the file could not be read or holds under 1,000 reads.
 table names is looked up by that name, else by its base name when one file in the directory
 has it. Summaries of the extractors before 0.1.1 carry neither field and nothing is said.
 
+## What the gates read of a sample's own strandedness
+
+A `strandedness` column in the sample table gives a sample its own value, and the alignment
+run uses it over the run's. The sample table's extractor carries it from 0.1.2
+(`bulk.sample_table@3`): `fields.strandedness` is, per word as written, `{n, samples}`, the
+count and the names of the first twenty samples, and `domain.n_samples_own_strandedness` is
+how many samples have one. `bulk.strandedness_contradicted` (before a project exists),
+`bulk.protocol_param_mismatch` (before the reads are trimmed) and the echo-back read it
+through `library.table_strandedness`. A summary written by `bulk.sample_table@2` has only the
+column's distinct values (`fields.columns.strandedness.levels`): those are judged and no sample
+is named.
+
 ## Facts a module writes (`analysis_summary`)
 
 The contract between a method's modules and the predicates. A list is written as text

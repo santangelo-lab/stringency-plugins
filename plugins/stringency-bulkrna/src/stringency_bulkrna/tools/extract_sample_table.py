@@ -7,11 +7,15 @@ Standard library only.
 usage: extract_sample_table.py <samples.csv> <design.json>
 Prints the envelope: n_obs (samples), fields.columns (dtype, n_unique, the levels of a text
 column of fifty or fewer values), fields.fastq (the file names of the first 500 rows, by
-column), counts_per_group (per factor and level, the distinct values of each unit column), and
-domain: layout (paired, single, mixed, none), duplicate and missing sample names. FASTQ names
-are relative to the study's reads directory, a separate input, so whether the files exist and
-can be read is the method's first step's to say, not this tool's; the names are carried so the
-declaration check can look each sample's files up in what the reads directory's extractor saw.
+column), fields.strandedness (where a `strandedness` column gives samples a value of their own:
+per word written, how many samples and the names of the first twenty), counts_per_group (per
+factor and level, the distinct values of each unit column), and domain: layout (paired, single,
+mixed, none), duplicate and missing sample names. FASTQ names are relative to the study's reads
+directory, a separate input, so whether the files exist and can be read is the method's first
+step's to say, not this tool's; the names are carried so the declaration check can look each
+sample's files up in what the reads directory's extractor saw. A sample's own strandedness is
+used by the alignment run over the run's, so it is carried for the gates to check against the
+declared library type before anything runs.
 """
 
 from __future__ import annotations
@@ -73,11 +77,17 @@ def main(argv: list[str]) -> int:
         for c in ("fastq_1", "fastq_2")
         if c in columns
     }
+    own: dict[str, list[str]] = defaultdict(list)
+    for r in rows:
+        word = (r.get("strandedness") or "").strip()
+        if word:
+            own[word].append(r.get("sample", ""))
+    strandedness = {w: {"n": len(who), "samples": who[:20]} for w, who in sorted(own.items())}
     out = {
-        "extractor": "bulk.sample_table@2",
+        "extractor": "bulk.sample_table@3",
         "type": "sample_table",
         "n_obs": len(rows),
-        "fields": {"columns": fields, "fastq": fastq},
+        "fields": {"columns": fields, "fastq": fastq, "strandedness": strandedness},
         "counts_per_group": counts,
         "domain": {
             "n_samples": len(rows),
@@ -85,6 +95,7 @@ def main(argv: list[str]) -> int:
             "layout": layout,
             "n_duplicate_samples": len(names) - len(set(names)),
             "n_empty_sample_names": sum(1 for n in names if not n.strip()),
+            "n_samples_own_strandedness": sum(len(who) for who in own.values()),
         },
     }
     json.dump(out, sys.stdout, sort_keys=True)

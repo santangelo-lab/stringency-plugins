@@ -21,7 +21,7 @@ def _extract(tool: Path, obj: Path, design: dict, tmp: Path) -> dict:
 
 def test_plugin_loads() -> None:
     p = load_plugins(refresh=True)["stringency-bulkrna"]
-    assert p.version == "0.1.1" and {"pipeline", "open"} <= set(p.modes)
+    assert p.version == "0.1.2" and {"pipeline", "open"} <= set(p.modes)
     assert set(p.object_types) == {
         "sample_table",
         "counts_matrix",
@@ -33,7 +33,7 @@ def test_plugin_loads() -> None:
     }
     assert set(p.objective_questions) == {"processed_counts", "differential_expression"}
     assert {"align_quantify", "test_bulk_de", "normalize_counts"} <= set(p.operations)
-    assert len(p.predicates()) == 20
+    assert len(p.predicates()) == 21
     assert all(t.script.exists() for t in p.tools.values())
     assert "library_type" in p.design_schema["required"]
     # a person who does not know the library type declares that, and is not asked to guess
@@ -66,6 +66,31 @@ def test_sample_table_extractor(tmp_path: Path) -> None:
         "fastq_1": ["a.fastq.gz", "b.fastq.gz", "c.fastq.gz"],
         "fastq_2": ["", "", ""],
     }
+
+
+def test_sample_table_extractor_carries_each_samples_own_strandedness(tmp_path: Path) -> None:
+    """The alignment run uses a sample's own value over the run's, so the gates need to know
+    which samples have one and what it says, as written."""
+    p = load_plugins(refresh=True)["stringency-bulkrna"]
+    sheet = tmp_path / "samples.csv"
+    sheet.write_text(
+        "sample,fastq_1,fastq_2,strandedness\n"
+        "a,a.fastq.gz,,reverse\n"
+        "b,b.fastq.gz,, reverse \n"
+        "c,c.fastq.gz,,\n"
+        "d,d.fastq.gz,,Forward\n"
+    )
+    env = _extract(p.tools["extract_sample_table"].script, sheet, {}, tmp_path)
+    assert env["extractor"] == "bulk.sample_table@3"
+    assert env["fields"]["strandedness"] == {
+        "Forward": {"n": 1, "samples": ["d"]},
+        "reverse": {"n": 2, "samples": ["a", "b"]},
+    }
+    assert env["domain"]["n_samples_own_strandedness"] == 3
+    plain = tmp_path / "plain.csv"
+    plain.write_text("sample,fastq_1\na,a.fastq.gz\n")
+    env = _extract(p.tools["extract_sample_table"].script, plain, {}, tmp_path)
+    assert env["fields"]["strandedness"] == {} and env["domain"]["n_samples_own_strandedness"] == 0
 
 
 def test_counts_matrix_and_summary_extractors(tmp_path: Path) -> None:

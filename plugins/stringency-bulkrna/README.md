@@ -39,6 +39,23 @@ rule (a UMI is bases after an underscore ending the first word of the read name,
 90% of names, no one ending on more than half) is the one `inspect-reads` applies inside the
 run, where the files are also validated; the method's tests run both on the same files.
 
+### What a protocol fixes about the reads (0.1.2)
+
+Some settings are not a person's to choose once the library type is declared. A Plasmidsaurus
+read is the transcript's sense strand, so the library is forward-stranded; and it runs into
+the poly-A tail, which of the alignment pipeline's two trimmers only fastp removes. A
+full-length library fixes neither.
+
+`bulk.protocol_param_mismatch` (version 2) therefore refuses, on a 3' library, a trimmer other
+than fastp and a strandedness other than forward, before the reads are trimmed. It reads the
+strandedness the run would really use: a `strandedness` column in the sample table gives a
+sample its own value, which the run takes over the run-wide one, so a table that says `reverse`
+for a sample is judged whatever was proposed for the run. The same table is refused when the
+declarations are checked (`bulk.strandedness_contradicted`), as is one with a word the pipeline
+does not take, and the echo-back says when the table sets strandedness itself:
+
+    the sample table sets strandedness itself (reverse for 2)
+
 `factors` may be empty: a study with no declared groups ends at normalised counts
 (question `processed_counts`). `organism` is free text for the report.
 
@@ -46,7 +63,7 @@ run, where the files are also validated; the method's tests run both on the same
 
 | type | file | extractor | what the envelope carries |
 |---|---|---|---|
-| `sample_table` | CSV, one row per sample; `sample` required; `fastq_1`, `fastq_2` (names relative to the reads directory) when the run starts from reads; every other column is the design's | `bulk.sample_table@2` | `fields.columns` (dtype, levels), `fields.fastq` (the file names), `counts_per_group` per factor and unit, layout (paired, single, mixed, none), duplicate names |
+| `sample_table` | CSV, one row per sample; `sample` required; `fastq_1`, `fastq_2` (names relative to the reads directory) when the run starts from reads; every other column is the design's | `bulk.sample_table@3` | `fields.columns` (dtype, levels), `fields.fastq` (the file names), `fields.strandedness` (each sample's own value, where the table has the column), `counts_per_group` per factor and unit, layout (paired, single, mixed, none), duplicate names |
 | `counts_matrix` | TSV of genes by samples, gene id first, optional `gene_name`, `gene_biotype` | `bulk.counts_matrix@1` | genes, sample names, library sizes; no `fields.columns`, so init looks for no design column in it |
 | `analysis_summary` | JSON object of facts a module wrote | `bulk.analysis_summary@1` | the facts that are numbers, text or booleans (a list is written as `;`-separated text) |
 
@@ -90,5 +107,12 @@ From the repository root: `uv sync --all-groups && uv run pytest plugins/stringe
 Every predicate has a must-fire and a must-pass case in `tests/test_bulkrna_predicates.py`.
 
 ## History
+
+0.1.2 (2026-12-07): `bulk.protocol_param_mismatch@2` judges the trimmer and the strandedness
+of a 3' library, the sample table's own values included; `bulk.strandedness_contradicted`
+refuses such a table before a project exists; `bulk.sample_table@3` carries the values.
+
+0.1.1 (2026-12-04): the declaration check looks at the files; a draft design may say the
+library type is `unknown`.
 
 0.1.0 (2026-12-03): first release. Needs engine 0.2.42 or later.

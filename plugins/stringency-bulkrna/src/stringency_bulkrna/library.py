@@ -77,3 +77,46 @@ def files_look_like(objects: Mapping[str, Any]) -> Look:
     if all(told):
         return Look("plasmidsaurus_3prime")
     return Look("mixed" if any(told) else "single_end_no_umi")
+
+
+# ---- what a protocol fixes ------------------------------------------------------------------
+
+# The words the alignment pipeline takes for a sample's strandedness.
+STRANDEDNESS_WORDS = ("forward", "reverse", "unstranded", "auto")
+# A Plasmidsaurus read is the transcript's sense strand. It runs into the poly-A tail, and into
+# poly-G where a two-colour instrument's signal ends; of the pipeline's two trimmers only fastp
+# removes those (its poly-X trimming). A full-length library fixes neither: its strand is the
+# kit's, and both trimmers remove its adapters.
+PROTOCOL_STRANDEDNESS = {"plasmidsaurus_3prime": "forward"}
+PROTOCOL_TRIMMER = {"plasmidsaurus_3prime": "fastp"}
+
+
+def table_strandedness(objects: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """The strandedness the sample table gives samples of their own, by the word written:
+    `{n, samples}`, the count and the first names. The alignment run uses a sample's own value
+    over the run's. The names come from `bulk.sample_table@3`; an earlier summary kept only the
+    column's distinct values, so the count is then 0 and no sample is named."""
+    fields = _of_type(objects, "sample_table").get("fields") or {}
+    own = fields.get("strandedness")
+    if isinstance(own, Mapping):
+        return {
+            str(word): {
+                "n": int(e.get("n") or 0),
+                "samples": [str(s) for s in e.get("samples") or []],
+            }
+            for word, e in own.items()
+            if isinstance(e, Mapping)
+        }
+    column = (fields.get("columns") or {}).get("strandedness") or {}
+    levels = column.get("levels") if isinstance(column, Mapping) else None
+    return {str(w).strip(): {"n": 0, "samples": []} for w in levels or [] if str(w).strip()}
+
+
+def who(entry: Mapping[str, Any]) -> str:
+    """The samples of one `table_strandedness` entry, in words: the first five by name."""
+    names = list(entry.get("samples") or [])
+    n = int(entry.get("n") or 0)
+    if not names:
+        return "at least one sample"
+    more = f" and {n - 5} more" if n > 5 else ""
+    return f"{n} sample(s) ({', '.join(names[:5])}{more})"

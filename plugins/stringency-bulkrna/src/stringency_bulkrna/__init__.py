@@ -19,6 +19,14 @@ like, and `bulk.library_type_contradicted` refuses a declared type the files con
 before a project exists. `bulk.library_type_mismatch` gives the read inspection's own sentence
 as its reason where `inspect-reads` 0.2.0 wrote one; it fires and passes as before, so its
 version stands.
+
+0.1.2 (2026-12-07): what a protocol fixes about the reads is checked before they are trimmed.
+`bulk.protocol_param_mismatch@2` also fires, on a 3' library, on a trimmer other than fastp
+and on a strandedness other than forward, proposed for the run or written for a sample in the
+sample table (which the run uses over its own). The sample table's extractor carries each
+sample's own strandedness (`bulk.sample_table@3`), `bulk.strandedness_contradicted` refuses
+such a table, or one with a word the pipeline does not take, before a project exists, and the
+echo-back says when the table sets strandedness itself.
 """
 
 from __future__ import annotations
@@ -37,11 +45,11 @@ from stringency_bulkrna.schemas import (
 )
 
 NAME = "stringency-bulkrna"
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 _TOOLS = Path(__file__).parent / "tools"
 
 _EXTRACTORS = {
-    "sample_table": "bulk.sample_table@2",
+    "sample_table": "bulk.sample_table@3",
     "counts_matrix": "bulk.counts_matrix@1",
     "analysis_summary": "bulk.analysis_summary@1",
     # what a study declares beside its sample table: an input's type must be one the plugin
