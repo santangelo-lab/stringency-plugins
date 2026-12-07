@@ -9,6 +9,16 @@ reads the proposed parameters, the declared design and the facts, never the data
 
 0.1.0 (2026-12-03): first release, written with `stringency-rnaseq` (pipelines
 `rnaseq-upstream` and `rnaseq-de`).
+
+0.1.1 (2026-12-04): the declaration check looks at the files. The reads directory's extractor
+reads the names of the first reads of each file (`bulk.fastq_dir@2`) and the sample table's
+carries its file names (`bulk.sample_table@2`), so the echo-back says what the files look like
+beside what the design declares. A draft design may say `library_type: unknown`:
+`bulk.library_type_undeclared` refuses it under every profile and says what the files look
+like, and `bulk.library_type_contradicted` refuses a declared type the files contradict, both
+before a project exists. `bulk.library_type_mismatch` gives the read inspection's own sentence
+as its reason where `inspect-reads` 0.2.0 wrote one; it fires and passes as before, so its
+version stands.
 """
 
 from __future__ import annotations
@@ -27,16 +37,16 @@ from stringency_bulkrna.schemas import (
 )
 
 NAME = "stringency-bulkrna"
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 _TOOLS = Path(__file__).parent / "tools"
 
 _EXTRACTORS = {
-    "sample_table": "bulk.sample_table@1",
+    "sample_table": "bulk.sample_table@2",
     "counts_matrix": "bulk.counts_matrix@1",
     "analysis_summary": "bulk.analysis_summary@1",
     # what a study declares beside its sample table: an input's type must be one the plugin
     # can read, so each has a small extractor that describes the file without scanning it
-    "fastq_dir": "bulk.fastq_dir@1",
+    "fastq_dir": "bulk.fastq_dir@2",
     "genome_fasta": "bulk.genome_fasta@1",
     "gene_annotation": "bulk.gene_annotation@1",
     "transgene_fasta": "bulk.transgene_fasta@1",

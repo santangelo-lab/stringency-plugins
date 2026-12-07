@@ -21,7 +21,7 @@ def _extract(tool: Path, obj: Path, design: dict, tmp: Path) -> dict:
 
 def test_plugin_loads() -> None:
     p = load_plugins(refresh=True)["stringency-bulkrna"]
-    assert p.version == "0.1.0" and {"pipeline", "open"} <= set(p.modes)
+    assert p.version == "0.1.1" and {"pipeline", "open"} <= set(p.modes)
     assert set(p.object_types) == {
         "sample_table",
         "counts_matrix",
@@ -33,9 +33,12 @@ def test_plugin_loads() -> None:
     }
     assert set(p.objective_questions) == {"processed_counts", "differential_expression"}
     assert {"align_quantify", "test_bulk_de", "normalize_counts"} <= set(p.operations)
-    assert len(p.predicates()) == 18
+    assert len(p.predicates()) == 20
     assert all(t.script.exists() for t in p.tools.values())
     assert "library_type" in p.design_schema["required"]
+    # a person who does not know the library type declares that, and is not asked to guess
+    assert "unknown" in p.design_schema["properties"]["library_type"]["enum"]
+    assert "unknown" not in p.defaults["library_types"]  # it is no type a preset exists for
     assert "factors" not in p.design_schema["required"]  # a counts-only study declares none
 
 
@@ -58,6 +61,11 @@ def test_sample_table_extractor(tmp_path: Path) -> None:
     assert env["counts_per_group"]["genotype"]["ko"] == {"sample": 2, "animal": 2}
     assert env["counts_per_group"]["genotype"]["het"] == {"sample": 0, "animal": 0}
     assert env["domain"]["layout"] == "single" and env["domain"]["n_duplicate_samples"] == 0
+    # the file names, so the declaration check can look each sample's files up in the reads
+    assert env["fields"]["fastq"] == {
+        "fastq_1": ["a.fastq.gz", "b.fastq.gz", "c.fastq.gz"],
+        "fastq_2": ["", "", ""],
+    }
 
 
 def test_counts_matrix_and_summary_extractors(tmp_path: Path) -> None:
@@ -72,6 +80,50 @@ def test_counts_matrix_and_summary_extractors(tmp_path: Path) -> None:
     summary.write_text(json.dumps({"n_samples": 9, "samples_fail": "a;b", "nested": [1]}))
     env = _extract(p.tools["extract_analysis_summary"].script, summary, {}, tmp_path)
     assert env["domain"] == {"n_samples": 9, "samples_fail": "a;b"} and env["n_obs"] == 9
+
+
+def _fastq(path: Path, n: int, ending: str = "") -> None:
+    """`n` records whose names end in `ending`; `{i}` in it is replaced by a 14-nt word of the
+    record's number, so every read's differs."""
+    import gzip
+
+    def word(i: int) -> str:
+        return "".join("ACGT"[(i >> (2 * k)) & 3] for k in range(14))
+
+    lines = []
+    for i in range(n):
+        name = f"@LH00123:45:RUN1:1:1101:{1000 + i}:{2000 + i}{ending.replace('{i}', word(i))}"
+        lines += [name, "ACGTACGTAC", "+", "IIIIIIIIII"]
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "wt") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def test_reads_directory_extractor_reads_the_first_read_names(tmp_path: Path) -> None:
+    """Whether each file's read names carry a UMI, by the rule `inspect-reads` applies."""
+    p = load_plugins(refresh=True)["stringency-bulkrna"]
+    reads = tmp_path / "reads"
+    (reads / "lane1").mkdir(parents=True)
+    _fastq(reads / "umi.fastq.gz", 1200, "_{i}")
+    _fastq(reads / "lane1" / "plain.fastq", 1200)
+    _fastq(reads / "index.fastq.gz", 1200, "_ACGTACGT")  # an ending every read shares: no UMI
+    _fastq(reads / "tiny.fastq.gz", 20, "_{i}")  # too few reads to tell
+    (reads / "broken.fastq.gz").write_bytes(b"not gzip")
+    (reads / "fasta.fastq").write_text(">seq1\nACGT\n")
+    (reads / "notes.txt").write_text("not a read file")
+    env = _extract(p.tools["extract_fastq_dir"].script, reads, {}, tmp_path)
+    assert env["extractor"] == "bulk.fastq_dir@2" and env["n_obs"] == 6
+    assert env["domain"]["n_not_gzipped"] == 2
+    seen = env["fields"]["read_names"]
+    assert seen["umi.fastq.gz"] == {"reads": 1200, "umi": True}
+    assert seen["lane1/plain.fastq"] == {"reads": 1200, "umi": False}
+    assert seen["index.fastq.gz"]["umi"] is False
+    assert seen["tiny.fastq.gz"] == {"reads": 20, "umi": None}
+    assert seen["broken.fastq.gz"] == {"reads": 0, "umi": None}
+    assert seen["fasta.fastq"] == {"reads": 0, "umi": None}
+    d = env["domain"]
+    told = (d["n_umi_in_read_names"], d["n_no_umi_in_read_names"], d["n_read_names_not_told"])
+    assert told == (1, 2, 3)
 
 
 def test_declared_input_extractors(tmp_path: Path) -> None:

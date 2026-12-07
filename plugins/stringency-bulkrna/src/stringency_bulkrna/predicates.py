@@ -13,6 +13,10 @@ from typing import Any
 from stringency.exit_codes import ConfigError
 from stringency.predicates import Disposition, GateContext, Verdict, predicate
 
+from stringency_bulkrna.library import Look, files_look_like
+from stringency_bulkrna.phrasing import LIBRARY_WORDS
+from stringency_bulkrna.schemas import UNDECLARED
+
 SOURCE = "stringency-bulkrna"
 
 THREE_PRIME = ("plasmidsaurus_3prime",)
@@ -64,8 +68,10 @@ def _names(v: Any) -> set[str]:
 
 
 def _library_type(ctx: GateContext) -> str:
+    """The declared library type; empty when the design declares none or `unknown`."""
     design = ctx.state.design if isinstance(ctx.state.design, dict) else {}
-    return str(design.get("library_type") or getattr(ctx.design, "library_type", "") or "")
+    library = str(design.get("library_type") or getattr(ctx.design, "library_type", "") or "")
+    return "" if library == UNDECLARED else library
 
 
 def _not_judged(why: str) -> Verdict:
@@ -86,6 +92,80 @@ def _count_fact(
     return Verdict(False, None, ev)
 
 
+# ---- the declaration ------------------------------------------------------------------------
+
+
+def _look(ctx: GateContext) -> Look:
+    """What the declared inputs' extractors saw of the files (library.py)."""
+    return files_look_like({name: obj.summary for name, obj in ctx.state.objects.items()})
+
+
+@predicate(
+    id="bulk.library_type_undeclared",
+    version=1,
+    scope=["project"],
+    phase="init",
+    default=Disposition.BLOCK,
+    invariant=True,
+    source=SOURCE,
+)
+def library_type_undeclared(ctx: GateContext) -> Verdict:
+    """The design declares no library type, or `unknown`. Trimming, duplicate handling and
+    counting all follow from the type and no preset exists for none, so no profile lets a
+    project be made without one. The reason says what the files look like, which is not proof
+    of how the libraries were made, and that the provider's own document settles it."""
+    library = _library_type(ctx)
+    look = _look(ctx)
+    ev = {"declared": library, "files_fit": look.fits, "not_seen": look.why_not_seen}
+    if library:
+        return Verdict(False, None, ev)
+    settle = (
+        "how the libraries were made is on the sequencing provider's order confirmation or "
+        "delivery report, and the design declares it from that"
+    )
+    if look.fits in LIBRARY_WORDS:
+        said = (
+            f"no library type is declared. The files are {look.words}, as {look.fits} would "
+            f"be ({LIBRARY_WORDS[look.fits]}); that is what the files look like, not proof of "
+            f"what they are: {settle}"
+        )
+    elif look.fits:
+        said = (
+            f"no library type is declared, and the files are {look.words}, which is none of "
+            f"the library types this plugin knows ({', '.join(LIBRARY_WORDS)}): {settle}"
+        )
+    else:
+        said = f"no library type is declared ({look.why_not_seen}): {settle}"
+    return Verdict(True, said, ev)
+
+
+@predicate(
+    id="bulk.library_type_contradicted",
+    version=1,
+    scope=["project"],
+    phase="init",
+    default=Disposition.BLOCK,
+    source=SOURCE,
+)
+def library_type_contradicted(ctx: GateContext) -> Verdict:
+    """The declared library type is not what the files look like: two files per sample under a
+    single-file type, one under a paired one, no UMI in the read names of a library that
+    carries them there, or samples of more than one kind. The method's first step would stop
+    the run on the same thing; here it is found before a project exists, when a declaration
+    is still a draft. Not judged when no type is declared (the predicate above) or when the
+    files were not seen (a study that starts from counts)."""
+    library = _library_type(ctx)
+    look = _look(ctx)
+    ev = {"declared": library, "files_fit": look.fits, "not_seen": look.why_not_seen}
+    if not library:
+        return _not_judged("the design declares no library_type")
+    if not look.fits:
+        return Verdict(False, None, {**ev, "judged": False, "why": look.why_not_seen})
+    if look.fits != library:
+        return Verdict(True, f"the design declares {library}; the files are {look.words}", ev)
+    return Verdict(False, None, ev)
+
+
 # ---- reads ----------------------------------------------------------------------------------
 
 
@@ -102,28 +182,40 @@ def library_type_mismatch(ctx: GateContext) -> Verdict:
     """The reads are not what the design declares: the library type read from the FASTQ files
     (`library_type_detected`: paired files, or single files with a UMI in the read name) differs
     from the declared one, a sample's files disagree with the others' (`n_layout_mismatch`), or
-    a file could not be read (`n_unreadable_fastq`). Everything downstream (trimming, UMI
-    deduplication, length correction) follows the declared type, so this stops the run."""
+    a sample's files cannot be used (`n_unreadable_fastq`). A design that declares no type, or
+    `unknown`, differs from whatever the files look like. Everything downstream (trimming, UMI
+    deduplication, length correction) follows the declared type, so this stops the run.
+
+    When it fires, the reason is the inspection's own sentence (`library_resolution_why`) where
+    the module wrote one: at a block the reason is all a person is shown, so it has to say which
+    sample, what is wrong with it, or what would confirm an undeclared type."""
     facts = _facts(ctx)
     detected = str(facts.get("library_type_detected") or "")
     if not detected:
         return _not_judged("no fact library_type_detected")
-    declared = str(facts.get("library_type_declared") or _library_type(ctx))
+    declared = str(facts.get("library_type_declared") or "")
+    declared = "" if declared == UNDECLARED else declared
+    declared = declared or _library_type(ctx)
     bad_layout = _num(facts.get("n_layout_mismatch")) or 0
     unreadable = _num(facts.get("n_unreadable_fastq")) or 0
+    why = str(facts.get("library_resolution_why") or "")
     ev = {
         "declared": declared,
         "detected": detected,
         "n_layout_mismatch": int(bad_layout),
         "samples_layout_mismatch": facts.get("samples_layout_mismatch", ""),
         "n_unreadable_fastq": int(unreadable),
+        "samples_unreadable_fastq": facts.get("samples_unreadable_fastq", ""),
+        "resolution": str(facts.get("library_resolution") or ""),
     }
     if unreadable > 0:
-        return Verdict(True, f"{int(unreadable)} FASTQ file(s) could not be read", ev)
+        return Verdict(True, why or f"{int(unreadable)} FASTQ file(s) could not be read", ev)
     if bad_layout > 0:
-        return Verdict(True, f"{int(bad_layout)} sample(s) differ in layout from the rest", ev)
+        said = f"{int(bad_layout)} sample(s) differ in layout from the rest"
+        return Verdict(True, why or said, ev)
     if detected != declared:
-        return Verdict(True, f"the design declares {declared}; the reads look like {detected}", ev)
+        stated = f"the design declares {declared}" if declared else "no library type is declared"
+        return Verdict(True, why or f"{stated}; the reads look like {detected}", ev)
     return Verdict(False, None, ev)
 
 
@@ -146,6 +238,7 @@ def protocol_param_mismatch(ctx: GateContext) -> Verdict:
     `default` and empty values follow the declared type and are not judged."""
     library = _library_type(ctx)
     if not library:
+        # none, or `unknown`: no preset exists to contradict, and the module stops for want of one
         return _not_judged("the design declares no library_type")
     p = ctx.action.parameters
     three_prime = library in THREE_PRIME

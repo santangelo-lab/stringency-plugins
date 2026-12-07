@@ -16,6 +16,29 @@ handling and quantification all follow from how the library was made:
 | `paired_end` | two files per sample, full-length libraries (for example Azenta/Genewiz poly-A) | adapter trimming; duplicates marked and never removed; counts corrected for transcript length |
 | `plasmidsaurus_3prime` | one file per sample, 3' end counting, a UMI in the read name | poly-X trimming; UMI deduplication; no length correction; forward-stranded |
 
+### What the declaration check sees of the files (0.1.1)
+
+`declare --check` runs the extractors before a project exists. The sample table's says how many
+files a sample has; the reads directory's reads the names of the first 20,000 reads of each
+file and says whether they carry a UMI. From the two the echo-back says what the files look
+like, beside what the design declares:
+
+    the libraries are single-end 3' end-counting libraries with UMIs (Plasmidsaurus); the files
+    are one file per sample with a UMI in the read names
+
+A person who does not know how the libraries were made is not asked to guess: the draft design
+says `library_type: unknown`, and the check refuses it (`bulk.library_type_undeclared`, under
+every profile) with what the files look like and where the answer is, the sequencing
+provider's order confirmation or delivery report. The type is declared from that document and
+the check run again, so no project is ever made with `unknown` and no design is edited after
+`init`. A declared type the files contradict is refused the same way
+(`bulk.library_type_contradicted`), which finds a wrong declaration while it is still a draft.
+
+What files look like is not how a library was made, and nothing here fills the type in. The
+rule (a UMI is bases after an underscore ending the first word of the read name, on at least
+90% of names, no one ending on more than half) is the one `inspect-reads` applies inside the
+run, where the files are also validated; the method's tests run both on the same files.
+
 `factors` may be empty: a study with no declared groups ends at normalised counts
 (question `processed_counts`). `organism` is free text for the report.
 
@@ -23,22 +46,24 @@ handling and quantification all follow from how the library was made:
 
 | type | file | extractor | what the envelope carries |
 |---|---|---|---|
-| `sample_table` | CSV, one row per sample; `sample` required; `fastq_1`, `fastq_2` (names relative to the reads directory) when the run starts from reads; every other column is the design's | `bulk.sample_table@1` | `fields.columns` (dtype, levels), `counts_per_group` per factor and unit, layout (paired, single, mixed, none), duplicate names |
+| `sample_table` | CSV, one row per sample; `sample` required; `fastq_1`, `fastq_2` (names relative to the reads directory) when the run starts from reads; every other column is the design's | `bulk.sample_table@2` | `fields.columns` (dtype, levels), `fields.fastq` (the file names), `counts_per_group` per factor and unit, layout (paired, single, mixed, none), duplicate names |
 | `counts_matrix` | TSV of genes by samples, gene id first, optional `gene_name`, `gene_biotype` | `bulk.counts_matrix@1` | genes, sample names, library sizes; no `fields.columns`, so init looks for no design column in it |
 | `analysis_summary` | JSON object of facts a module wrote | `bulk.analysis_summary@1` | the facts that are numbers, text or booleans (a list is written as `;`-separated text) |
 
-| `fastq_dir` | the directory of a study's FASTQ files | `bulk.fastq_dir@1` | file names, count, total size |
+| `fastq_dir` | the directory of a study's FASTQ files | `bulk.fastq_dir@2` | file names, count, total size; per file, the reads read and whether their names carry a UMI |
 | `genome_fasta`, `transgene_fasta` | a FASTA, gzip accepted | `bulk.genome_fasta@1`, `bulk.transgene_fasta@1` | size, the first sequence name; every name when the file is under 50 MB |
 | `gene_annotation` | a GTF, gzip accepted | `bulk.gene_annotation@1` | the dialect (`ensembl`, `gencode`, `other`), the genome build its header names |
 
 A declared input's type must be one the plugin can read, which is why the reference files and
-the reads directory have extractors; they describe the file and scan no sequence. BAM and
+the reads directory have extractors; they describe the file and keep no sequence (the reads
+directory's reads the names of the first reads of each file, nothing more). BAM and
 result directories, tables and figures are plain types with no extractor
 (`spec/object-types.md`).
 
 ## Predicates
 
-Eighteen, all in `spec/predicates.md` with what each reads. In short: the reads must be what
+Twenty, all in `spec/predicates.md` with what each reads. In short: a library type must be
+declared, and not one the files contradict, before a project is made; the reads must be what
 the design declares; a proposed setting must not contradict the library type; a sample that
 warns or fails QC is shown to a person before alignment and again after it; a group left with
 too few replicates stops the run; a failed sample goes on only by name; the test must suit the

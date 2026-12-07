@@ -15,13 +15,28 @@ import stringency_bulkrna.predicates  # noqa: F401  (registers the predicates)
 # the helpers sit beside this file; the directory is no package, so that this plugin's tests
 # and the singlecell plugin's `tests` package do not share a name
 sys.path.insert(0, str(Path(__file__).parent))
-from bulkrna_helpers import ctx, facts
+from bulkrna_helpers import ctx, declared, facts
 
 CtxFn = Callable[[], GateContext]
 T = "test_bulk_de"
 PE = {"library_type": "paired_end"}
+UNKNOWN = {"library_type": "unknown"}
+# what the declaration check sees of a Plasmidsaurus delivery, and of the same files after an
+# SRA conversion that dropped the submitter's read names
+WITH_UMI = {"a__fastq__gz": True, "b__fastq__gz": True}
+NO_UMI = {"a__fastq__gz": False, "b__fastq__gz": False}
 
 CASES: list[tuple[str, CtxFn, CtxFn]] = [
+    (
+        "bulk.library_type_undeclared",
+        lambda: ctx("project", declared("single", **WITH_UMI), phase="init", design=UNKNOWN),
+        lambda: ctx("project", declared("single", **WITH_UMI), phase="init"),
+    ),
+    (
+        "bulk.library_type_contradicted",
+        lambda: ctx("project", declared("single", **NO_UMI), phase="init"),
+        lambda: ctx("project", declared("single", **WITH_UMI), phase="init"),
+    ),
     (
         "bulk.library_type_mismatch",
         lambda: ctx(
@@ -172,6 +187,128 @@ def test_protocol_mismatch_by_library_type() -> None:
     assert not fn(ctx("align_quantify", design=PE, preset="paired_end")).fired
     assert fn(ctx("align_quantify", extra_salmon_quant_args="--seqBias")).fired
     assert not fn(ctx("align_quantify", extra_salmon_quant_args=no_len)).fired
+
+
+def test_library_type_mismatch_gives_the_inspection_its_say() -> None:
+    """At a block the reason is all a person sees: it is the module's sentence when there is one."""
+    fn = registry.get("bulk.library_type_mismatch").fn  # type: ignore[union-attr]
+    why = "1 sample(s) have files that cannot be used as they are: s2: fastq_2 not found"
+    v = fn(
+        ctx(
+            "inspect_reads",
+            facts(
+                library_type_declared="paired_end",
+                library_type_detected="paired_end",
+                n_unreadable_fastq=1,
+                samples_unreadable_fastq="s2",
+                library_resolution="invalid_input",
+                library_resolution_why=why,
+            ),
+            phase="post",
+        )
+    )
+    assert v.fired and v.reason == why and v.evidence["resolution"] == "invalid_input"
+    # facts of inspect-reads 0.1.0, which wrote no sentence: the plugin's own words
+    old = facts(
+        library_type_declared="paired_end", library_type_detected="paired_end", n_unreadable_fastq=2
+    )
+    v = fn(ctx("inspect_reads", old, phase="post"))
+    assert v.fired and v.reason == "2 FASTQ file(s) could not be read"
+
+
+def test_an_undeclared_type_is_refused_at_declaration_under_every_profile() -> None:
+    """The reason says what the files look like and that the provider's document settles it."""
+    spec = registry.get("bulk.library_type_undeclared")
+    assert spec is not None and spec.invariant  # exploratory does not turn this block into a flag
+    v = spec.fn(ctx("project", declared("single", **WITH_UMI), phase="init", design=UNKNOWN))
+    assert v.fired and v.evidence["files_fit"] == "plasmidsaurus_3prime"
+    assert "one file per sample with a UMI in the read names" in (v.reason or "")
+    assert "not proof" in (v.reason or "") and "delivery report" in (v.reason or "")
+    # files that are no supported type, files nobody could read, a study that starts from counts
+    v = spec.fn(ctx("project", declared("single", **NO_UMI), phase="init", design=UNKNOWN))
+    assert v.fired and "none of the library types" in (v.reason or "")
+    v = spec.fn(ctx("project", declared("single", a__fastq=None), phase="init", design=UNKNOWN))
+    assert v.fired and "could not be read" in (v.reason or "")
+    v = spec.fn(ctx("project", declared("none"), phase="init", design=UNKNOWN))
+    assert v.fired and "names no FASTQ files" in (v.reason or "")
+    assert not spec.fn(ctx("project", {}, phase="init", design=PE)).fired
+
+
+def test_a_declared_type_the_files_contradict_is_caught_at_declaration() -> None:
+    fn = registry.get("bulk.library_type_contradicted").fn  # type: ignore[union-attr]
+    v = fn(ctx("project", declared("paired", a__fastq=False), phase="init"))
+    assert v.fired and v.reason == "the design declares plasmidsaurus_3prime; the files are " + (
+        "two files per sample"
+    )
+    assert fn(ctx("project", declared("single", **WITH_UMI), phase="init", design=PE)).fired
+    assert not fn(ctx("project", declared("paired", a__fastq=False), phase="init", design=PE)).fired
+    # one sample of another kind, by the table's layout or by its read names
+    assert fn(ctx("project", declared("mixed"), phase="init", design=PE)).fired
+    v = fn(ctx("project", declared("single", a__fastq=True, b__fastq=False), phase="init"))
+    assert v.fired and v.evidence["files_fit"] == "mixed"
+    # a file the check could not tell does not decide; the rest do
+    assert not fn(
+        ctx("project", declared("single", a__fastq=True, b__fastq=None), phase="init")
+    ).fired
+    # not judged: nothing declared (the other predicate's), files not seen, a study from counts
+    for objects, design in (
+        (declared("single", **WITH_UMI), UNKNOWN),
+        (declared("single", a__fastq=None), None),
+        (declared("none"), PE),
+        ({}, PE),
+    ):
+        v = fn(ctx("project", objects, phase="init", design=design))
+        assert not v.fired and v.evidence["judged"] is False
+
+
+def test_a_file_is_found_by_its_name_in_the_reads_directory() -> None:
+    """The table may name a file by a path the directory lists otherwise; a unique base name is it."""
+    from stringency_bulkrna.library import files_look_like
+
+    table = {
+        "type": "sample_table",
+        "domain": {"layout": "single"},
+        "fields": {"fastq": {"fastq_1": ["/data/run1/a.fastq.gz", "lane2/b.fastq.gz"]}},
+    }
+    seen = {"run1/a.fastq.gz": {"umi": True}, "lane2/b.fastq.gz": {"umi": True}}
+    reads = {"type": "fastq_dir", "fields": {"read_names": seen}}
+    assert files_look_like({"samples": table, "reads": reads}).fits == "plasmidsaurus_3prime"
+    # two files of one base name: the table's name does not say which, so it is not told
+    seen = {"x/a.fastq.gz": {"umi": True}, "y/a.fastq.gz": {"umi": False}}
+    table["fields"] = {"fastq": {"fastq_1": ["a.fastq.gz"]}}
+    reads = {"type": "fastq_dir", "fields": {"read_names": seen}}
+    assert files_look_like({"samples": table, "reads": reads}).fits == ""
+    # summaries of the extractors before 0.1.1 carry neither: nothing is said
+    old = {"samples": {"type": "sample_table", "domain": {"layout": "single"}, "fields": {}}}
+    assert files_look_like(old).fits == ""
+
+
+def test_an_undeclared_type_that_reaches_a_run_still_stops_it() -> None:
+    """Belt and braces: `unknown` is no library type for the step-01 gate either."""
+    fn = registry.get("bulk.library_type_mismatch").fn  # type: ignore[union-attr]
+    unknown = UNKNOWN
+    seen = facts(library_type_declared="unknown", library_type_detected="plasmidsaurus_3prime")
+    v = fn(ctx("inspect_reads", seen, phase="post", design=unknown))
+    assert v.fired and v.evidence["declared"] == ""
+    assert v.reason == "no library type is declared; the reads look like plasmidsaurus_3prime"
+    # nothing is proposed against an undeclared type; the module has no preset to run it with
+    v = registry.get("bulk.protocol_param_mismatch").fn(  # type: ignore[union-attr]
+        ctx("align_quantify", design=unknown, preset="paired_end")
+    )
+    assert not v.fired and v.evidence["judged"] is False
+
+
+def test_the_echo_says_when_the_library_type_is_not_declared() -> None:
+    from stringency_bulkrna import phrasing
+
+    seen = {k: v.summary for k, v in declared("single", **WITH_UMI).items()}
+    c = ctx("project", design=UNKNOWN)
+    said = phrasing.echo(c.design, c.objective, None, seen)  # type: ignore[arg-type]
+    assert "how the libraries were made is not declared" in said
+    assert "the files are one file per sample with a UMI in the read names" in said
+    c = ctx("project", design=PE)
+    said = phrasing.echo(c.design, c.objective, None, {})  # type: ignore[arg-type]
+    assert "paired-end, full-length libraries" in said and "the files are" not in said
 
 
 def test_counts_only_study_is_not_judged_on_group_size() -> None:

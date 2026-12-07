@@ -7,6 +7,11 @@ from typing import Any
 # How the library was made decides trimming, duplicate handling and quantification, so it is
 # declared with the design and confirmed in the echo-back, never inferred silently.
 LIBRARY_TYPES = ("paired_end", "plasmidsaurus_3prime")
+# A person who does not know how the libraries were made says so, and is not asked to guess:
+# a draft design may say `unknown`. The declaration check then says what the files look like
+# and refuses the draft under every profile (`bulk.library_type_undeclared`), so the type is
+# declared from the provider's report before a project exists and no project carries `unknown`.
+UNDECLARED = "unknown"
 
 DESIGN_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -16,7 +21,7 @@ DESIGN_SCHEMA: dict[str, Any] = {
     "required": ["design", "units", "replication_unit", "library_type"],
     "properties": {
         "design": {"const": 1},
-        "library_type": {"enum": list(LIBRARY_TYPES)},
+        "library_type": {"enum": [*LIBRARY_TYPES, UNDECLARED]},
         "organism": {"type": "string", "minLength": 1},
         "units": {
             "type": "object",

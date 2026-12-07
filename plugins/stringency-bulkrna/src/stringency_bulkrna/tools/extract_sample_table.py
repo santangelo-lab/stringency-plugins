@@ -6,10 +6,12 @@ Standard library only.
 
 usage: extract_sample_table.py <samples.csv> <design.json>
 Prints the envelope: n_obs (samples), fields.columns (dtype, n_unique, the levels of a text
-column of fifty or fewer values), counts_per_group (per factor and level, the distinct values of
-each unit column), and domain: layout (paired, single, mixed, none), duplicate and missing
-sample names. FASTQ names are relative to the study's reads directory, a separate input, so
-whether the files exist and can be read is the method's first step's to say, not this tool's.
+column of fifty or fewer values), fields.fastq (the file names of the first 500 rows, by
+column), counts_per_group (per factor and level, the distinct values of each unit column), and
+domain: layout (paired, single, mixed, none), duplicate and missing sample names. FASTQ names
+are relative to the study's reads directory, a separate input, so whether the files exist and
+can be read is the method's first step's to say, not this tool's; the names are carried so the
+declaration check can look each sample's files up in what the reads directory's extractor saw.
 """
 
 from __future__ import annotations
@@ -66,11 +68,16 @@ def main(argv: list[str]) -> int:
     layout = "none"
     if has_r1 and rows:
         layout = "paired" if all(paired) else "single" if not any(paired) else "mixed"
+    fastq = {
+        c: [(r.get(c) or "").strip() for r in rows[:500]]
+        for c in ("fastq_1", "fastq_2")
+        if c in columns
+    }
     out = {
-        "extractor": "bulk.sample_table@1",
+        "extractor": "bulk.sample_table@2",
         "type": "sample_table",
         "n_obs": len(rows),
-        "fields": {"columns": fields},
+        "fields": {"columns": fields, "fastq": fastq},
         "counts_per_group": counts,
         "domain": {
             "n_samples": len(rows),

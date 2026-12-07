@@ -1,9 +1,11 @@
-# Predicates (0.1.0, 2026-12-03)
+# Predicates (0.1.1, 2026-12-04)
 
 | id | phase | scope | default | fires when | policy range |
 |---|---|---|---|---|---|
-| `bulk.library_type_mismatch` | post | `inspect_reads` | block | the library type read from the FASTQ files differs from the design's, a sample's layout differs from the others', or a file cannot be read | |
-| `bulk.protocol_param_mismatch` | pre | `qc_reads`, `align_quantify` | block | a `preset` naming the other library type; on a 3' library `with_umi: false` or Salmon arguments without `--noLengthCorrection`; on a full-length library `--noLengthCorrection`. `default` and empty values follow the design and are not judged | |
+| `bulk.library_type_undeclared` | init | `project` | block, invariant | the design declares no library type, or `unknown`. The reason says what the files look like (the two extractors' summaries) and that the provider's order confirmation or delivery report settles it | |
+| `bulk.library_type_contradicted` | init | `project` | block | the declared library type is not what the files look like: the wrong number of files per sample, no UMI in the read names of a library that carries them there, or samples of more than one kind. Not judged when the files were not seen | |
+| `bulk.library_type_mismatch` | post | `inspect_reads` | block | the library type read from the FASTQ files differs from the design's (a design declaring none, or `unknown`, differs from any), a sample's layout differs from the others', or a sample's files cannot be used. The reason is the inspection's sentence (`library_resolution_why`) when the module wrote one | |
+| `bulk.protocol_param_mismatch` | pre | `qc_reads`, `align_quantify` | block | a `preset` naming the other library type; on a 3' library `with_umi: false` or Salmon arguments without `--noLengthCorrection`; on a full-length library `--noLengthCorrection`. `default` and empty values follow the design and are not judged, and nothing is judged against a design that declares no type or `unknown` | |
 | `bulk.read_qc_failed` | post | `review_reads` | flag | a sample warns or fails on its reads, before alignment | |
 | `bulk.group_size_after_qc` | post | `review_reads`, `qc_samples`, `normalize_counts` | block | leaving out the failed (or excluded) samples leaves a declared group below the floor | `bulk.min_replicates[band][0]`, else 3 |
 | `bulk.sample_dropped` | post | `qc_samples` | flag | a sample sent to alignment is absent from the counts | |
