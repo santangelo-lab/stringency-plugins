@@ -8,6 +8,9 @@ from typing import Any
 from stringency.actions import Action
 from stringency.config import Design, InputsManifest, Objective
 
+from stringency_bulkrna.library import files_look_like
+from stringency_bulkrna.schemas import UNDECLARED
+
 LIBRARY_WORDS = {
     "paired_end": "paired-end, full-length libraries",
     "plasmidsaurus_3prime": "single-end 3' end-counting libraries with UMIs (Plasmidsaurus)",
@@ -76,8 +79,13 @@ def echo(
         elif summary.get("type") == "counts_matrix":
             parts.append(f"{summary.get('n_obs')} genes by {dom.get('n_samples')} samples ({name})")
     library = getattr(design, "library_type", None)
-    if library:
+    if str(library or "") == UNDECLARED:
+        parts.append("how the libraries were made is not declared")
+    elif library:
         parts.append(f"the libraries are {LIBRARY_WORDS.get(str(library), str(library))}")
+    look = files_look_like(counts)
+    if look.fits:
+        parts.append(f"the files are {look.words}")
     parts.append(f"the replicate is the {design.replication_unit or 'unset'}")
     if design.batch:
         parts.append(f"batch: {', '.join(design.batch)}")

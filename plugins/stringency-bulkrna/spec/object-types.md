@@ -11,6 +11,15 @@ read. The rest are plain: the engine hashes them and no predicate reads inside t
 | `rank_files` | a directory of `<contrast>.rnk` files for GSEA preranked |
 | `table`, `json`, `text`, `figure`, `figures` | as in every method |
 
+## What the declaration check reads of the files
+
+`bulk.library_type_undeclared`, `bulk.library_type_contradicted` and the echo-back read two
+summaries (`library.py`): the sample table's `domain.layout` and `fields.fastq.fastq_1`, and
+the reads directory's `fields.read_names`, one entry per file of `{reads, umi}` where `umi` is
+true, false, or null when the file could not be read or holds under 1,000 reads. A file the
+table names is looked up by that name, else by its base name when one file in the directory
+has it. Summaries of the extractors before 0.1.1 carry neither field and nothing is said.
+
 ## Facts a module writes (`analysis_summary`)
 
 The contract between a method's modules and the predicates. A list is written as text
@@ -18,7 +27,7 @@ separated by `;` beside its count, since the extractor keeps scalars only.
 
 | written by (operation) | facts |
 |---|---|
-| `inspect_reads` | `library_type_declared`, `library_type_detected`, `n_layout_mismatch`, `samples_layout_mismatch`, `n_unreadable_fastq` |
+| `inspect_reads` | `library_type_declared`, `library_type_detected`, `n_layout_mismatch`, `samples_layout_mismatch`, `n_unreadable_fastq`, `samples_unreadable_fastq`; from `inspect-reads` 0.2.0 also `library_resolution` (`resolved`, `needs_information`, `conflicting`, `unsupported`, `invalid_input`) and `library_resolution_why` |
 | `review_reads` | `n_read_qc_fail`, `n_read_qc_warn`, `samples_read_qc_fail`, `samples_read_qc_warn`, `samples_fail`, `min_group_size_after_qc`, `smallest_group_after_qc` |
 | `qc_samples` | `n_samples_dropped`, `samples_dropped`, `n_sample_qc_fail`, `n_sample_qc_warn`, `samples_sample_qc_fail`, `samples_sample_qc_warn`, `n_strand_mismatch`, `samples_strand_mismatch`, `samples_fail`, `min_group_size_after_qc`, `smallest_group_after_qc` |
 | `normalize_counts` | `n_outlier_samples`, `samples_outlier`, `min_group_size_after_qc`, `smallest_group_after_qc` |

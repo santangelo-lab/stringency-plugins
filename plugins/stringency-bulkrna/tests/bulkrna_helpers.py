@@ -56,6 +56,32 @@ def facts(**kv: Any) -> dict[str, ObjectState]:
     return {"facts": ObjectState(type="analysis_summary", digest=digest, summary=summary)}
 
 
+def declared(layout: str, **umi_by_file: bool | None) -> dict[str, ObjectState]:
+    """The two inputs the declaration check reads the files from, as their extractors leave
+    them: a sample table of this layout whose `fastq_1` files are the keyword names, and a
+    reads directory in which each file's read names carry a UMI (True), none (False), or could
+    not be told (None). A dot in a file name is written `__` in the keyword."""
+    files = {name.replace("__", "."): umi for name, umi in umi_by_file.items()}
+    fastq = {"fastq_1": list(files)} if layout != "none" else {}
+    table = {
+        "extractor": "bulk.sample_table@2",
+        "type": "sample_table",
+        "fields": {"columns": {}, "fastq": fastq},
+        "domain": {"layout": layout},
+    }
+    reads = {
+        "extractor": "bulk.fastq_dir@2",
+        "type": "fastq_dir",
+        "fields": {"read_names": {f: {"reads": 20000, "umi": u} for f, u in files.items()}},
+        "domain": {},
+    }
+    out = {}
+    for name, summary in (("samples", table), ("reads", reads)):
+        digest = hashing.prefixed(hashing.hash_json(summary))
+        out[name] = ObjectState(type=str(summary["type"]), digest=digest, summary=summary)
+    return out
+
+
 def ctx(
     operation: str,
     objects: dict[str, ObjectState] | None = None,
