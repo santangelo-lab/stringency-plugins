@@ -64,9 +64,9 @@ def declared(layout: str, **umi_by_file: bool | None) -> dict[str, ObjectState]:
     files = {name.replace("__", "."): umi for name, umi in umi_by_file.items()}
     fastq = {"fastq_1": list(files)} if layout != "none" else {}
     table = {
-        "extractor": "bulk.sample_table@2",
+        "extractor": "bulk.sample_table@3",
         "type": "sample_table",
-        "fields": {"columns": {}, "fastq": fastq},
+        "fields": {"columns": {}, "fastq": fastq, "strandedness": {}},
         "domain": {"layout": layout},
     }
     reads = {
@@ -80,6 +80,20 @@ def declared(layout: str, **umi_by_file: bool | None) -> dict[str, ObjectState]:
         digest = hashing.prefixed(hashing.hash_json(summary))
         out[name] = ObjectState(type=str(summary["type"]), digest=digest, summary=summary)
     return out
+
+
+def own_strandedness(**samples_by_word: list[str]) -> dict[str, ObjectState]:
+    """A sample table whose `strandedness` column gives these samples the keyword's value, as
+    `bulk.sample_table@3` leaves it."""
+    own = {w: {"n": len(names), "samples": names[:20]} for w, names in samples_by_word.items()}
+    summary = {
+        "extractor": "bulk.sample_table@3",
+        "type": "sample_table",
+        "fields": {"columns": {}, "fastq": {}, "strandedness": own},
+        "domain": {"layout": "single"},
+    }
+    digest = hashing.prefixed(hashing.hash_json(summary))
+    return {"samples": ObjectState(type="sample_table", digest=digest, summary=summary)}
 
 
 def ctx(

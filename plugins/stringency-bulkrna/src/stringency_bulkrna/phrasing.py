@@ -8,7 +8,7 @@ from typing import Any
 from stringency.actions import Action
 from stringency.config import Design, InputsManifest, Objective
 
-from stringency_bulkrna.library import files_look_like
+from stringency_bulkrna.library import files_look_like, table_strandedness
 from stringency_bulkrna.schemas import UNDECLARED
 
 LIBRARY_WORDS = {
@@ -24,14 +24,19 @@ def describe(action: Action) -> str:
     if op == "inspect_reads":
         return f"the first reads of every FASTQ file were inspected for layout and UMIs {step}"
     if op == "qc_reads":
-        return f"reads were trimmed and quality-checked with nf-core/rnaseq {step}"
+        # the step that settles the pipeline: the alignment step continues its run
+        revision = p.get("pipeline_revision")
+        said = f" (revision {revision})" if revision else ""
+        return f"reads were trimmed and quality-checked with nf-core/rnaseq{said} {step}"
     if op == "review_reads":
         return f"every sample's read QC was scored against the method's thresholds {step}"
     if op == "align_quantify":
-        return (
-            f"reads were aligned with STAR and counted per gene with Salmon in nf-core/rnaseq "
-            f"(revision {p.get('pipeline_revision')}) {step}"
+        # from align-nextflow 0.2.0 the revision is the read QC step's and is not a parameter here
+        revision = p.get("pipeline_revision")
+        said = (
+            f"nf-core/rnaseq (revision {revision})" if revision else "the same nf-core/rnaseq run"
         )
+        return f"reads were aligned with STAR and counted per gene with Salmon in {said} {step}"
     if op == "qc_samples":
         return f"every sample's alignment and counting QC was scored {step}"
     if op == "normalize_counts":
@@ -86,6 +91,11 @@ def echo(
     look = files_look_like(counts)
     if look.fits:
         parts.append(f"the files are {look.words}")
+    own = table_strandedness(counts)
+    if own:
+        # a sample's own value is used over the run's, so the person confirms it with the rest
+        words = ", ".join(f"{w} for {e['n']}" if e["n"] else w for w, e in own.items())
+        parts.append(f"the sample table sets strandedness itself ({words})")
     parts.append(f"the replicate is the {design.replication_unit or 'unset'}")
     if design.batch:
         parts.append(f"batch: {', '.join(design.batch)}")

@@ -15,7 +15,7 @@ import stringency_bulkrna.predicates  # noqa: F401  (registers the predicates)
 # the helpers sit beside this file; the directory is no package, so that this plugin's tests
 # and the singlecell plugin's `tests` package do not share a name
 sys.path.insert(0, str(Path(__file__).parent))
-from bulkrna_helpers import ctx, declared, facts
+from bulkrna_helpers import ctx, declared, facts, own_strandedness
 
 CtxFn = Callable[[], GateContext]
 T = "test_bulk_de"
@@ -36,6 +36,11 @@ CASES: list[tuple[str, CtxFn, CtxFn]] = [
         "bulk.library_type_contradicted",
         lambda: ctx("project", declared("single", **NO_UMI), phase="init"),
         lambda: ctx("project", declared("single", **WITH_UMI), phase="init"),
+    ),
+    (
+        "bulk.strandedness_contradicted",
+        lambda: ctx("project", own_strandedness(reverse=["a"]), phase="init"),
+        lambda: ctx("project", own_strandedness(forward=["a", "b"]), phase="init"),
     ),
     (
         "bulk.library_type_mismatch",
@@ -187,6 +192,103 @@ def test_protocol_mismatch_by_library_type() -> None:
     assert not fn(ctx("align_quantify", design=PE, preset="paired_end")).fired
     assert fn(ctx("align_quantify", extra_salmon_quant_args="--seqBias")).fired
     assert not fn(ctx("align_quantify", extra_salmon_quant_args=no_len)).fired
+
+
+def test_protocol_mismatch_judges_the_trimmer_and_the_strand_of_a_3prime_library() -> None:
+    """Version 2: what the protocol fixes about the reads, at the step that trims them."""
+    fn = registry.get("bulk.protocol_param_mismatch").fn  # type: ignore[union-attr]
+    assert registry.get("bulk.protocol_param_mismatch").version == 2  # type: ignore[union-attr]
+    v = fn(ctx("qc_reads", preset="default", trimmer="trimgalore", strandedness="default"))
+    assert v.fired and "only fastp removes" in (v.reason or "")
+    assert not fn(ctx("qc_reads", trimmer="fastp", strandedness="forward")).fired
+    assert not fn(ctx("qc_reads", trimmer="default", strandedness="default")).fired
+    for strand in ("reverse", "unstranded", "auto"):
+        v = fn(ctx("qc_reads", trimmer="default", strandedness=strand))
+        assert v.fired and v.reason == (
+            f"strandedness {strand} proposed for a plasmidsaurus_3prime library, "
+            "which is forward-stranded"
+        )
+    # the alignment step, which no longer carries a trimmer of its own, is judged the same way
+    assert fn(ctx("align_quantify", strandedness="reverse")).fired
+    # a full-length library is made with either strand and trimmed by either tool
+    for strand in ("forward", "reverse", "unstranded", "auto"):
+        assert not fn(ctx("qc_reads", design=PE, trimmer="fastp", strandedness=strand)).fired
+    assert not fn(ctx("qc_reads", design=PE, trimmer="trimgalore")).fired
+
+
+def test_a_sample_tables_own_strandedness_is_judged_against_the_protocol() -> None:
+    """A sample's own value is used over the run's: it is the effective one, so it is the one
+    the gate reads, before a project exists and again before the reads are trimmed."""
+    pre = registry.get("bulk.protocol_param_mismatch").fn  # type: ignore[union-attr]
+    init = registry.get("bulk.strandedness_contradicted").fn  # type: ignore[union-attr]
+    table = own_strandedness(forward=["a"], reverse=["b", "c"])
+    v = pre(ctx("qc_reads", table, trimmer="default", strandedness="forward"))
+    assert v.fired and v.evidence["table_strandedness"] == {"forward": 1, "reverse": 2}
+    assert v.reason == (
+        "the sample table gives 2 sample(s) (b, c) the strandedness reverse, which the run "
+        "uses over its own; a plasmidsaurus_3prime library is forward-stranded"
+    )
+    v = init(ctx("project", table, phase="init"))
+    assert v.fired and "2 sample(s) (b, c) the strandedness reverse" in (v.reason or "")
+    # a full-length library: any of the four is a kit it can be made with
+    assert not pre(ctx("qc_reads", table, design=PE, strandedness="default")).fired
+    assert not init(ctx("project", table, design=PE, phase="init")).fired
+    # a word the pipeline does not take is refused whatever the library type
+    odd = own_strandedness(sideways=["a"])
+    v = init(ctx("project", odd, design=PE, phase="init"))
+    assert v.fired and "says 'sideways' for 1 sample(s) (a)" in (v.reason or "")
+    # no column, or one left blank: nothing to judge
+    v = init(ctx("project", own_strandedness(), phase="init"))
+    assert not v.fired and v.evidence["judged"] is False
+    assert not pre(ctx("qc_reads", own_strandedness(), strandedness="default")).fired
+    # more than five samples: the first five are named and the rest counted
+    many = own_strandedness(reverse=[f"s{i}" for i in range(8)])
+    v = init(ctx("project", many, phase="init"))
+    assert "8 sample(s) (s0, s1, s2, s3, s4 and 3 more)" in (v.reason or "")
+
+
+def test_a_sample_table_summary_from_before_0_1_2_is_still_judged() -> None:
+    """`bulk.sample_table@2` kept the column's distinct values and not the samples: a project
+    made under 0.1.1 is judged on those, and the reason names no sample."""
+    from stringency import hashing
+    from stringency.state import ObjectState
+
+    summary = {
+        "extractor": "bulk.sample_table@2",
+        "type": "sample_table",
+        "fields": {"columns": {"strandedness": {"dtype": "string", "levels": ["", "reverse"]}}},
+        "domain": {"layout": "single"},
+    }
+    digest = hashing.prefixed(hashing.hash_json(summary))
+    old = {"samples": ObjectState(type="sample_table", digest=digest, summary=summary)}
+    v = registry.get("bulk.protocol_param_mismatch").fn(  # type: ignore[union-attr]
+        ctx("qc_reads", old, strandedness="default")
+    )
+    assert v.fired and "gives at least one sample the strandedness reverse" in (v.reason or "")
+
+
+def test_the_methods_sentence_names_the_revision_where_it_is_decided() -> None:
+    """The read QC step decides the pipeline revision; the alignment step of align-nextflow
+    0.2.0 has no such parameter, and its sentence must not say `revision None`."""
+    from stringency_bulkrna import phrasing
+
+    said = phrasing.describe(ctx("qc_reads", pipeline_revision="3.28.0").action)
+    assert "nf-core/rnaseq (revision 3.28.0)" in said
+    said = phrasing.describe(ctx("align_quantify", strandedness="default").action)
+    assert "None" not in said and "in the same nf-core/rnaseq run" in said
+    said = phrasing.describe(ctx("align_quantify", pipeline_revision="3.28.0").action)
+    assert "nf-core/rnaseq (revision 3.28.0)" in said
+
+
+def test_the_echo_says_when_the_sample_table_sets_strandedness() -> None:
+    from stringency_bulkrna import phrasing
+
+    c = ctx("project", design=PE)
+    seen = {k: v.summary for k, v in own_strandedness(reverse=["a", "b"], auto=["c"]).items()}
+    said = phrasing.echo(c.design, c.objective, None, seen)  # type: ignore[arg-type]
+    assert "the sample table sets strandedness itself (reverse for 2, auto for 1)" in said
+    plain = {k: v.summary for k, v in own_strandedness().items()}
+    assert "strandedness" not in phrasing.echo(c.design, c.objective, None, plain)  # type: ignore[arg-type]
 
 
 def test_library_type_mismatch_gives_the_inspection_its_say() -> None:

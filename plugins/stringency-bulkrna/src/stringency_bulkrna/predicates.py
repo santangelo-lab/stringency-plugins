@@ -13,7 +13,15 @@ from typing import Any
 from stringency.exit_codes import ConfigError
 from stringency.predicates import Disposition, GateContext, Verdict, predicate
 
-from stringency_bulkrna.library import Look, files_look_like
+from stringency_bulkrna.library import (
+    PROTOCOL_STRANDEDNESS,
+    PROTOCOL_TRIMMER,
+    STRANDEDNESS_WORDS,
+    Look,
+    files_look_like,
+    table_strandedness,
+    who,
+)
 from stringency_bulkrna.phrasing import LIBRARY_WORDS
 from stringency_bulkrna.schemas import UNDECLARED
 
@@ -95,9 +103,13 @@ def _count_fact(
 # ---- the declaration ------------------------------------------------------------------------
 
 
+def _summaries(ctx: GateContext) -> dict[str, Any]:
+    return {name: obj.summary for name, obj in ctx.state.objects.items()}
+
+
 def _look(ctx: GateContext) -> Look:
     """What the declared inputs' extractors saw of the files (library.py)."""
-    return files_look_like({name: obj.summary for name, obj in ctx.state.objects.items()})
+    return files_look_like(_summaries(ctx))
 
 
 @predicate(
@@ -166,6 +178,45 @@ def library_type_contradicted(ctx: GateContext) -> Verdict:
     return Verdict(False, None, ev)
 
 
+@predicate(
+    id="bulk.strandedness_contradicted",
+    version=1,
+    scope=["project"],
+    phase="init",
+    default=Disposition.BLOCK,
+    source=SOURCE,
+)
+def strandedness_contradicted(ctx: GateContext) -> Verdict:
+    """The sample table gives a sample a strandedness of its own that cannot be right: a word
+    the alignment pipeline does not take, or, under a library type whose protocol fixes the
+    strand, another strand than the protocol's. A sample's own value is used over the run's,
+    so nothing would stop it before the QC of a finished alignment; and the sample table is a
+    declared input, so correcting it later is a new project. Here it is found while the
+    declarations are a draft. Not judged when no sample has a value of its own."""
+    library = _library_type(ctx)
+    own = table_strandedness(_summaries(ctx))
+    ev = {"library_type": library, "table_strandedness": {w: e["n"] for w, e in own.items()}}
+    if not own:
+        return Verdict(False, None, {**ev, "judged": False, "why": "no sample has its own value"})
+    for word, entry in own.items():
+        if word not in STRANDEDNESS_WORDS:
+            said = (
+                f"the sample table's strandedness column says '{word}' for {who(entry)}; the "
+                f"alignment pipeline takes {', '.join(STRANDEDNESS_WORDS[:-1])} or "
+                f"{STRANDEDNESS_WORDS[-1]}"
+            )
+            return Verdict(True, said, ev)
+    fixed = PROTOCOL_STRANDEDNESS.get(library)
+    for word, entry in own.items():
+        if fixed and word != fixed:
+            said = (
+                f"the sample table gives {who(entry)} the strandedness {word}, which the run "
+                f"would use; a {library} library is {fixed}-stranded"
+            )
+            return Verdict(True, said, ev)
+    return Verdict(False, None, ev)
+
+
 # ---- reads ----------------------------------------------------------------------------------
 
 
@@ -221,20 +272,33 @@ def library_type_mismatch(ctx: GateContext) -> Verdict:
 
 @predicate(
     id="bulk.protocol_param_mismatch",
-    version=1,
+    version=2,
     scope=["qc_reads", "align_quantify"],
     phase="pre",
     default=Disposition.BLOCK,
-    covers=["align_quantify.preset", "align_quantify.with_umi", "qc_reads.preset"],
+    covers=[
+        "align_quantify.preset",
+        "align_quantify.with_umi",
+        "qc_reads.preset",
+        "qc_reads.trimmer",
+        "qc_reads.strandedness",
+    ],
     source=SOURCE,
 )
 def protocol_param_mismatch(ctx: GateContext) -> Verdict:
-    """A proposed setting contradicts the declared library type. A 3' end-counting library
-    with UMIs needs UMI deduplication (position alone cannot tell a PCR copy from a second
-    molecule when every read starts at the same place) and no transcript-length correction (one
-    read per molecule whatever the length); a full-length library needs the correction. Fires
-    on a `preset` that names the other type, `with_umi: false` or a missing
+    """A setting the run would use contradicts the declared library type. A 3' end-counting
+    library with UMIs needs UMI deduplication (position alone cannot tell a PCR copy from a
+    second molecule when every read starts at the same place) and no transcript-length
+    correction (one read per molecule whatever the length); a full-length library needs the
+    correction. Fires on a `preset` that names the other type, `with_umi: false` or a missing
     `--noLengthCorrection` on a 3' library, and `--noLengthCorrection` on a full-length one.
+
+    Version 2 (0.1.2) also judges what the protocol fixes about the reads themselves
+    (`library.PROTOCOL_TRIMMER`, `PROTOCOL_STRANDEDNESS`): on a 3' library a `trimmer` other
+    than fastp, whose poly-X trimming is why the preset uses it, and a strandedness other than
+    forward, whether proposed as the run's or written for a sample in the sample table, which
+    the run uses over its own. A full-length library fixes neither.
+
     `default` and empty values follow the declared type and are not judged."""
     library = _library_type(ctx)
     if not library:
@@ -246,7 +310,18 @@ def protocol_param_mismatch(ctx: GateContext) -> Verdict:
     umi = str(p.get("with_umi") if p.get("with_umi") is not None else "default").lower()
     salmon = str(p.get("extra_salmon_quant_args") or "")
     salmon = "" if salmon == "default" else salmon
-    ev = {"library_type": library, "preset": preset, "with_umi": umi, "salmon_args": salmon}
+    trimmer = str(p.get("trimmer") or "default")
+    strand = str(p.get("strandedness") or "default")
+    own = table_strandedness(_summaries(ctx))
+    ev = {
+        "library_type": library,
+        "preset": preset,
+        "with_umi": umi,
+        "salmon_args": salmon,
+        "trimmer": trimmer,
+        "strandedness": strand,
+        "table_strandedness": {w: e["n"] for w, e in own.items()},
+    }
     if preset not in ("default", library):
         return Verdict(True, f"preset {preset} proposed for a {library} library", ev)
     if three_prime and umi == "false":
@@ -257,6 +332,24 @@ def protocol_param_mismatch(ctx: GateContext) -> Verdict:
         return Verdict(
             True, "Salmon's length correction switched off for a full-length library", ev
         )
+    fixed_trimmer = PROTOCOL_TRIMMER.get(library)
+    if fixed_trimmer and trimmer not in ("default", fixed_trimmer):
+        said = (
+            f"trimmer {trimmer} proposed for a {library} library: its reads run into the "
+            f"poly-A tail, which of the two trimmers only {fixed_trimmer} removes"
+        )
+        return Verdict(True, said, ev)
+    fixed_strand = PROTOCOL_STRANDEDNESS.get(library)
+    if fixed_strand and strand not in ("default", fixed_strand):
+        said = f"strandedness {strand} proposed for a {library} library, which is {fixed_strand}"
+        return Verdict(True, said + "-stranded", ev)
+    for word, entry in own.items():
+        if fixed_strand and word != fixed_strand:
+            said = (
+                f"the sample table gives {who(entry)} the strandedness {word}, which the run "
+                f"uses over its own; a {library} library is {fixed_strand}-stranded"
+            )
+            return Verdict(True, said, ev)
     return Verdict(False, None, ev)
 
 

@@ -1,11 +1,12 @@
-# Predicates (0.1.1, 2026-12-04)
+# Predicates (0.1.2, 2026-12-07)
 
 | id | phase | scope | default | fires when | policy range |
 |---|---|---|---|---|---|
 | `bulk.library_type_undeclared` | init | `project` | block, invariant | the design declares no library type, or `unknown`. The reason says what the files look like (the two extractors' summaries) and that the provider's order confirmation or delivery report settles it | |
 | `bulk.library_type_contradicted` | init | `project` | block | the declared library type is not what the files look like: the wrong number of files per sample, no UMI in the read names of a library that carries them there, or samples of more than one kind. Not judged when the files were not seen | |
+| `bulk.strandedness_contradicted` | init | `project` | block | the sample table gives a sample a strandedness of its own that is not one of the pipeline's four words, or, under a library type whose protocol fixes the strand (a 3' library is forward), another strand. Not judged when no sample has a value of its own | |
 | `bulk.library_type_mismatch` | post | `inspect_reads` | block | the library type read from the FASTQ files differs from the design's (a design declaring none, or `unknown`, differs from any), a sample's layout differs from the others', or a sample's files cannot be used. The reason is the inspection's sentence (`library_resolution_why`) when the module wrote one | |
-| `bulk.protocol_param_mismatch` | pre | `qc_reads`, `align_quantify` | block | a `preset` naming the other library type; on a 3' library `with_umi: false` or Salmon arguments without `--noLengthCorrection`; on a full-length library `--noLengthCorrection`. `default` and empty values follow the design and are not judged, and nothing is judged against a design that declares no type or `unknown` | |
+| `bulk.protocol_param_mismatch` (version 2) | pre | `qc_reads`, `align_quantify` | block | a `preset` naming the other library type; on a 3' library `with_umi: false` or Salmon arguments without `--noLengthCorrection`; on a full-length library `--noLengthCorrection`. From version 2 also what the protocol fixes about the reads: on a 3' library a `trimmer` other than fastp, and a strandedness other than forward, proposed for the run or written for a sample in the sample table (the run uses a sample's own value over its own). `default` and empty values follow the design and are not judged, and nothing is judged against a design that declares no type or `unknown` | |
 | `bulk.read_qc_failed` | post | `review_reads` | flag | a sample warns or fails on its reads, before alignment | |
 | `bulk.group_size_after_qc` | post | `review_reads`, `qc_samples`, `normalize_counts` | block | leaving out the failed (or excluded) samples leaves a declared group below the floor | `bulk.min_replicates[band][0]`, else 3 |
 | `bulk.sample_dropped` | post | `qc_samples` | flag | a sample sent to alignment is absent from the counts | |
