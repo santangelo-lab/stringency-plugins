@@ -547,7 +547,7 @@ def strandedness_mismatch(ctx: GateContext) -> Verdict:
 
 @predicate(
     id="bulk.sample_outlier",
-    version=1,
+    version=2,
     scope=["normalize_counts"],
     phase="post",
     default=Disposition.FLAG,
@@ -556,10 +556,43 @@ def strandedness_mismatch(ctx: GateContext) -> Verdict:
 )
 def sample_outlier(ctx: GateContext) -> Verdict:
     """A sample sits apart from the rest of its group on the normalised counts (the module's
-    rule over within-group correlation). A person decides whether it stays; code never drops it."""
-    return _count_fact(
-        ctx, "n_outlier_samples", "samples_outlier", "sample(s) apart from their group"
+    rule over within-group correlation), or a library from the other libraries of its
+    replicate. A person decides whether it stays; code never drops it. Facts
+    `n_outlier_samples` and `samples_outlier`.
+
+    Version 2 (0.1.4) tells "none found" from "none looked for". A sample is compared with the
+    others of its group, and with fewer than two of them it is not assessed
+    (`normalize-counts` 0.3.0 on: facts `n_outlier_assessed`, `n_outlier_not_assessed`,
+    `samples_outlier_not_assessed`). When no sample was assessed the gate is not judged,
+    where a count of zero outliers read as a clean result. Some assessed and some not does
+    not fire: the evidence, and the reason when the gate fires, carry how many were not. A
+    module that writes no such fact is judged as in version 1."""
+    facts = _facts(ctx)
+    n = _num(facts.get("n_outlier_samples"))
+    if n is None:
+        return _not_judged("no fact n_outlier_samples")
+    assessed, left = (
+        _num(facts.get("n_outlier_assessed")),
+        _num(facts.get("n_outlier_not_assessed")),
     )
+    ev: dict[str, Any] = {
+        "n_outlier_samples": int(n),
+        "samples_outlier": facts.get("samples_outlier", ""),
+    }
+    if assessed is not None:
+        ev["n_assessed"] = int(assessed)
+        ev["n_not_assessed"] = int(left or 0)
+        ev["samples_not_assessed"] = facts.get("samples_outlier_not_assessed", "")
+    if n > 0:
+        said = f"{int(n)} sample(s) apart from their group or their replicate's other libraries"
+        said = f"{said}: {ev['samples_outlier']}".rstrip(": ")
+        if left:
+            said += f"; {int(left)} more could not be assessed"
+        return Verdict(True, said, ev)
+    if assessed == 0:
+        why = "no sample had two others to be compared with: no outlier was looked for"
+        return Verdict(False, None, {**ev, "judged": False, "why": why})
+    return Verdict(False, None, ev)
 
 
 @predicate(

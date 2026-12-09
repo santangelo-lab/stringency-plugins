@@ -215,6 +215,43 @@ def test_protocol_mismatch_judges_the_trimmer_and_the_strand_of_a_3prime_library
     assert not fn(ctx("qc_reads", design=PE, trimmer="trimgalore")).fired
 
 
+def test_no_outlier_found_is_not_no_outlier_looked_for() -> None:
+    """Version 2. A sample with fewer than two others in its group is not assessed; when none
+    was, a count of zero outliers is not a result."""
+    fn = registry.get("bulk.sample_outlier").fn  # type: ignore[union-attr]
+    assert registry.get("bulk.sample_outlier").version == 2  # type: ignore[union-attr]
+
+    def after(**kv: object):  # type: ignore[no-untyped-def]
+        return fn(ctx("normalize_counts", facts(**kv), phase="post"))
+
+    v = after(n_outlier_samples=0, n_outlier_assessed=0, n_outlier_not_assessed=2)
+    assert not v.fired and v.evidence["judged"] is False
+    assert "no outlier was looked for" in v.evidence["why"]
+    v = after(n_outlier_samples=0, n_outlier_assessed=6, n_outlier_not_assessed=0)
+    assert not v.fired and "judged" not in v.evidence and v.evidence["n_assessed"] == 6
+    # some assessed, some not: said, and no reason to stop a person
+    v = after(
+        n_outlier_samples=0,
+        n_outlier_assessed=4,
+        n_outlier_not_assessed=2,
+        samples_outlier_not_assessed="s5;s6",
+    )
+    assert not v.fired and "judged" not in v.evidence
+    assert v.evidence["samples_not_assessed"] == "s5;s6"
+    v = after(
+        n_outlier_samples=1, samples_outlier="s1", n_outlier_assessed=4, n_outlier_not_assessed=2
+    )
+    assert v.fired and v.reason == (
+        "1 sample(s) apart from their group or their replicate's other libraries: s1; "
+        "2 more could not be assessed"
+    )
+    # a module from before the facts existed is judged on its count alone
+    assert not after(n_outlier_samples=0).fired
+    assert "judged" not in after(n_outlier_samples=0).evidence
+    assert after(n_outlier_samples=2, samples_outlier="a;b").fired
+    assert after().evidence["judged"] is False
+
+
 def test_extra_arguments_are_judged_by_what_the_module_does_with_them() -> None:
     """Version 3. `align-nextflow` merges extra STAR and Salmon arguments into the preset's
     from 0.3.0; before it, and in a module the plugin does not know, they replace them."""

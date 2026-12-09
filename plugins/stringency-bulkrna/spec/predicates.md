@@ -1,4 +1,4 @@
-# Predicates (0.1.3, 2026-12-09)
+# Predicates (0.1.4, 2026-12-09)
 
 | id | phase | scope | default | fires when | policy range |
 |---|---|---|---|---|---|
@@ -12,7 +12,7 @@
 | `bulk.sample_dropped` | post | `qc_samples` | flag | a sample sent to alignment is absent from the counts | |
 | `bulk.sample_qc_failed` | post | `qc_samples` | flag | a sample warns or fails after alignment (assigned reads, unique and unmapped fractions, UMI deduplication, rRNA, genes detected) | |
 | `bulk.strandedness_mismatch` | post | `qc_samples` | flag | a sample's strandedness disagrees with the declared or inferred one, or is undetermined | |
-| `bulk.sample_outlier` | post | `normalize_counts` | flag | a sample sits apart from its group on the normalised counts | |
+| `bulk.sample_outlier` (version 2) | post | `normalize_counts` | flag | a sample sits apart from its group on the normalised counts, or a library from the other libraries of its replicate. Not judged when no sample had two others in its group to be compared with (`n_outlier_assessed` 0): none found is not none looked for | |
 | `bulk.failed_sample_retained` | pre | `normalize_counts`, `test_bulk_de` | block | a failed sample is in neither `exclude_samples` nor `keep_failed_samples`; before a test, the design check counts a failed sample with no recorded decision | |
 | `bulk.de_method_sample_size` | pre | `test_bulk_de` | flag | `deseq2` with the smallest group at or above the ceiling; `limma_voom` with it below the floor | `bulk.deseq2_group_size[band][1]`, else 30; `bulk.voom_group_size[band][0]`, else 4 |
 | `bulk.low_replicates` | pre | `test_bulk_de` | flag | the smallest group has two or more samples but fewer than the floor | `bulk.min_replicates[band][0]`, else 3 |
