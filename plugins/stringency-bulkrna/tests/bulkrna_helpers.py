@@ -104,6 +104,7 @@ def ctx(
     profile: str = "standard",
     ranges: dict[str, dict[str, list[float]]] | None = None,
     design: dict[str, Any] | None = None,
+    module: str | None = None,
     **params: Any,
 ) -> GateContext:
     d = Design.model_validate({**DESIGN, **(design or {})})
@@ -114,7 +115,7 @@ def ctx(
         step_id="01_step",
         attempt=1,
         operation=operation,
-        module=f"{operation.replace('_', '-')}@0.1.0",
+        module=module or f"{operation.replace('_', '-')}@0.1.0",
         parameters=dict(params),
         param_source={k: "default" for k in params},
         inputs={},

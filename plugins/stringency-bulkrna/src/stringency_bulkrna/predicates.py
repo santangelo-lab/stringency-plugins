@@ -8,6 +8,7 @@ must-pass case in `tests/test_predicates.py`.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from stringency.exit_codes import ConfigError
@@ -270,9 +271,39 @@ def library_type_mismatch(ctx: GateContext) -> Verdict:
     return Verdict(False, None, ev)
 
 
+# The STAR option that clips a poly-A run from the 3' end of a read, which a 3' library needs:
+# its reads run into the tail, and an unclipped tail aligns to any A-rich stretch of genome.
+POLY_A_CLIP = "--clip3pAdapterSeq"
+# The method's alignment module merges a person's extra STAR and Salmon arguments into the
+# preset's, option by option, from this version on. Before it they replaced the preset's whole
+# string, so leaving an option out removed it.
+_MERGES_FROM = {"align-nextflow": (0, 3, 0)}
+
+
+def _replaces_preset_args(ctx: GateContext) -> bool:
+    """Whether the module this action runs replaces the preset's extra arguments with a
+    person's. A module the plugin does not know is taken to: the stricter reading."""
+    name, _, version = str(ctx.action.module or "").partition("@")
+    since = _MERGES_FROM.get(name)
+    try:
+        return since is None or tuple(int(x) for x in version.split(".")[:3]) < since
+    except ValueError:
+        return True
+
+
+def _options(args: str) -> dict[str, str]:
+    """`--name value ...` as option to value; the last of an option given twice."""
+    out: dict[str, str] = {}
+    for token in re.split(r"\s+(?=--)", args.strip()):
+        if token.startswith("--"):
+            name, _, value = token.partition(" ")
+            out[name] = value.strip()
+    return out
+
+
 @predicate(
     id="bulk.protocol_param_mismatch",
-    version=2,
+    version=3,
     scope=["qc_reads", "align_quantify"],
     phase="pre",
     default=Disposition.BLOCK,
@@ -282,6 +313,8 @@ def library_type_mismatch(ctx: GateContext) -> Verdict:
         "qc_reads.preset",
         "qc_reads.trimmer",
         "qc_reads.strandedness",
+        "align_quantify.extra_star_align_args",
+        "align_quantify.extra_salmon_quant_args",
     ],
     source=SOURCE,
 )
@@ -299,6 +332,15 @@ def protocol_param_mismatch(ctx: GateContext) -> Verdict:
     forward, whether proposed as the run's or written for a sample in the sample table, which
     the run uses over its own. A full-length library fixes neither.
 
+    Version 3 (0.1.3) judges the extra STAR and Salmon arguments by what the alignment module
+    does with them. From `align-nextflow` 0.3.0 they are merged into the preset's, so nothing
+    of the preset can be left out: a 3' library's Salmon arguments no longer have to repeat
+    `--noLengthCorrection`, and what remains to refuse is an extra STAR argument that changes
+    the poly-A clipping (`--clip3pAdapterSeq` with anything but a run of A). Before that
+    version, and for a module the plugin does not know, they replace the preset's string: a 3'
+    library's extra arguments must then carry `--noLengthCorrection` and the clipping
+    themselves, as version 2 asked of Salmon's and nothing asked of STAR's.
+
     `default` and empty values follow the declared type and are not judged."""
     library = _library_type(ctx)
     if not library:
@@ -310,6 +352,9 @@ def protocol_param_mismatch(ctx: GateContext) -> Verdict:
     umi = str(p.get("with_umi") if p.get("with_umi") is not None else "default").lower()
     salmon = str(p.get("extra_salmon_quant_args") or "")
     salmon = "" if salmon == "default" else salmon
+    star = str(p.get("extra_star_align_args") or "")
+    star = "" if star == "default" else star
+    replaces = _replaces_preset_args(ctx)
     trimmer = str(p.get("trimmer") or "default")
     strand = str(p.get("strandedness") or "default")
     own = table_strandedness(_summaries(ctx))
@@ -318,6 +363,8 @@ def protocol_param_mismatch(ctx: GateContext) -> Verdict:
         "preset": preset,
         "with_umi": umi,
         "salmon_args": salmon,
+        "star_args": star,
+        "extra_args": "replace the preset's" if replaces else "are merged into the preset's",
         "trimmer": trimmer,
         "strandedness": strand,
         "table_strandedness": {w: e["n"] for w, e in own.items()},
@@ -326,12 +373,26 @@ def protocol_param_mismatch(ctx: GateContext) -> Verdict:
         return Verdict(True, f"preset {preset} proposed for a {library} library", ev)
     if three_prime and umi == "false":
         return Verdict(True, "UMI deduplication switched off for a 3' library with UMIs", ev)
-    if three_prime and salmon and "--noLengthCorrection" not in salmon:
+    if three_prime and salmon and replaces and "--noLengthCorrection" not in salmon:
         return Verdict(True, "Salmon's length correction left on for a 3' library", ev)
     if not three_prime and "--noLengthCorrection" in salmon:
         return Verdict(
             True, "Salmon's length correction switched off for a full-length library", ev
         )
+    if three_prime and star:
+        clip = _options(star).get(POLY_A_CLIP)
+        if clip is None and replaces:
+            said = (
+                f"the extra STAR arguments replace the preset's and leave out the poly-A "
+                f"clipping a 3' library needs ({POLY_A_CLIP})"
+            )
+            return Verdict(True, said, ev)
+        if clip is not None and not re.fullmatch("A+", clip):
+            said = (
+                f"the extra STAR arguments change the poly-A clipping of a 3' library "
+                f"({POLY_A_CLIP} {clip})".rstrip()
+            )
+            return Verdict(True, said, ev)
     fixed_trimmer = PROTOCOL_TRIMMER.get(library)
     if fixed_trimmer and trimmer not in ("default", fixed_trimmer):
         said = (
