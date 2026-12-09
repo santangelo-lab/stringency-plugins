@@ -108,6 +108,11 @@ Every predicate has a must-fire and a must-pass case in `tests/test_bulkrna_pred
 
 ## History
 
+0.1.4 (2026-12-09): `bulk.sample_outlier@2` is not judged when no sample had enough others
+in its group to be compared with (`n_outlier_assessed` 0, from `normalize-counts` 0.3.0),
+where a count of zero outliers read as a clean result. Its evidence carries how many samples
+were assessed and how many were not.
+
 0.1.3 (2026-12-09): `bulk.protocol_param_mismatch@3` judges the alignment step's extra STAR
 and Salmon arguments by whether the module merges them into the preset's (`align-nextflow`
 0.3.0 on) or replaces it (before): merged, only a change to a 3' library's poly-A clipping is

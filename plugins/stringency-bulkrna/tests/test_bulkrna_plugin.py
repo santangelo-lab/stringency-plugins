@@ -21,7 +21,7 @@ def _extract(tool: Path, obj: Path, design: dict, tmp: Path) -> dict:
 
 def test_plugin_loads() -> None:
     p = load_plugins(refresh=True)["stringency-bulkrna"]
-    assert p.version == "0.1.3" and {"pipeline", "open"} <= set(p.modes)
+    assert p.version == "0.1.4" and {"pipeline", "open"} <= set(p.modes)
     assert set(p.object_types) == {
         "sample_table",
         "counts_matrix",

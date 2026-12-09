@@ -34,6 +34,11 @@ merges them into the preset's, so a 3' library's Salmon arguments need not repea
 `--noLengthCorrection`, and an extra STAR argument that changes the poly-A clipping is
 refused. Earlier versions replace the preset's string, where extra STAR arguments that leave
 the clipping out are now refused as Salmon's without the flag already were.
+
+0.1.4 (2026-12-09): `bulk.sample_outlier@2` tells "no outlier found" from "no outlier looked
+for". A sample is compared with the others of its group and is not assessed when it has
+fewer than two; `normalize-counts` 0.3.0 writes how many were and were not. When none was,
+the gate is not judged, where zero outliers read as a clean result.
 """
 
 from __future__ import annotations
@@ -52,7 +57,7 @@ from stringency_bulkrna.schemas import (
 )
 
 NAME = "stringency-bulkrna"
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 _TOOLS = Path(__file__).parent / "tools"
 
 _EXTRACTORS = {
