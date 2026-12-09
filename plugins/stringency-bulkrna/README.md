@@ -108,6 +108,11 @@ Every predicate has a must-fire and a must-pass case in `tests/test_bulkrna_pred
 
 ## History
 
+0.1.3 (2026-12-09): `bulk.protocol_param_mismatch@3` judges the alignment step's extra STAR
+and Salmon arguments by whether the module merges them into the preset's (`align-nextflow`
+0.3.0 on) or replaces it (before): merged, only a change to a 3' library's poly-A clipping is
+refused; replaced, arguments that leave the clipping or `--noLengthCorrection` out are.
+
 0.1.2 (2026-12-07): `bulk.protocol_param_mismatch@2` judges the trimmer and the strandedness
 of a 3' library, the sample table's own values included; `bulk.strandedness_contradicted`
 refuses such a table before a project exists; `bulk.sample_table@3` carries the values.

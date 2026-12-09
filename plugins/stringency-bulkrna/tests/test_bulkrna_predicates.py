@@ -195,9 +195,8 @@ def test_protocol_mismatch_by_library_type() -> None:
 
 
 def test_protocol_mismatch_judges_the_trimmer_and_the_strand_of_a_3prime_library() -> None:
-    """Version 2: what the protocol fixes about the reads, at the step that trims them."""
+    """From version 2: what the protocol fixes about the reads, at the step that trims them."""
     fn = registry.get("bulk.protocol_param_mismatch").fn  # type: ignore[union-attr]
-    assert registry.get("bulk.protocol_param_mismatch").version == 2  # type: ignore[union-attr]
     v = fn(ctx("qc_reads", preset="default", trimmer="trimgalore", strandedness="default"))
     assert v.fired and "only fastp removes" in (v.reason or "")
     assert not fn(ctx("qc_reads", trimmer="fastp", strandedness="forward")).fired
@@ -214,6 +213,51 @@ def test_protocol_mismatch_judges_the_trimmer_and_the_strand_of_a_3prime_library
     for strand in ("forward", "reverse", "unstranded", "auto"):
         assert not fn(ctx("qc_reads", design=PE, trimmer="fastp", strandedness=strand)).fired
     assert not fn(ctx("qc_reads", design=PE, trimmer="trimgalore")).fired
+
+
+def test_extra_arguments_are_judged_by_what_the_module_does_with_them() -> None:
+    """Version 3. `align-nextflow` merges extra STAR and Salmon arguments into the preset's
+    from 0.3.0; before it, and in a module the plugin does not know, they replace them."""
+    fn = registry.get("bulk.protocol_param_mismatch").fn  # type: ignore[union-attr]
+    assert registry.get("bulk.protocol_param_mismatch").version == 3  # type: ignore[union-attr]
+    merges, replaces = "align-nextflow@0.3.0", "align-nextflow@0.2.0"
+    multimap = "--outFilterMultimapNmax 10"
+
+    def align(module: str, **params: str):  # type: ignore[no-untyped-def]
+        return fn(ctx("align_quantify", module=module, **params))
+
+    # merged: nothing of the 3' preset can be left out, so nothing has to be repeated
+    v = align(merges, extra_salmon_quant_args="--seqBias", extra_star_align_args=multimap)
+    assert not v.fired and v.evidence["extra_args"] == "are merged into the preset's"
+    assert not align(merges, extra_star_align_args="--clip3pAdapterSeq AAAAAAAAAA").fired
+    v = align(merges, extra_star_align_args=f"{multimap} --clip3pAdapterSeq AGATCGGAAG")
+    assert v.fired and v.reason == (
+        "the extra STAR arguments change the poly-A clipping of a 3' library "
+        "(--clip3pAdapterSeq AGATCGGAAG)"
+    )
+    assert align(merges, extra_star_align_args="--clip3pAdapterSeq -").fired
+    # replaced: what the preset carried is gone unless the arguments carry it themselves
+    v = align(replaces, extra_star_align_args=multimap)
+    assert v.fired and "leave out the poly-A clipping" in (v.reason or "")
+    assert not align(
+        replaces, extra_star_align_args=f"{multimap} --clip3pAdapterSeq AAAAAAAA"
+    ).fired
+    assert align(replaces, extra_salmon_quant_args="--seqBias").fired
+    assert align("some-other-aligner@1.0.0", extra_star_align_args=multimap).fired
+    assert align("align-nextflow@not.a.version", extra_star_align_args=multimap).fired
+    # a full-length library has no poly-A clipping to keep, under either reading
+    for module in (merges, replaces):
+        v = fn(ctx("align_quantify", module=module, design=PE, extra_star_align_args=multimap))
+        assert not v.fired
+        v = fn(ctx("align_quantify", module=module, design=PE, extra_salmon_quant_args="--seqBias"))
+        assert not v.fired
+    no_len = "--noLengthCorrection"
+    assert fn(ctx("align_quantify", module=merges, design=PE, extra_salmon_quant_args=no_len)).fired
+    # `default` is the preset's own string and is not judged
+    assert not align(
+        merges, extra_star_align_args="default", extra_salmon_quant_args="default"
+    ).fired
+    assert not align(replaces, extra_star_align_args="default").fired
 
 
 def test_a_sample_tables_own_strandedness_is_judged_against_the_protocol() -> None:

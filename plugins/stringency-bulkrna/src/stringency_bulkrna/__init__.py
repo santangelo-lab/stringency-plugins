@@ -27,6 +27,13 @@ sample table (which the run uses over its own). The sample table's extractor car
 sample's own strandedness (`bulk.sample_table@3`), `bulk.strandedness_contradicted` refuses
 such a table, or one with a word the pipeline does not take, before a project exists, and the
 echo-back says when the table sets strandedness itself.
+
+0.1.3 (2026-12-09): `bulk.protocol_param_mismatch@3` judges the extra STAR and Salmon
+arguments of the alignment step by what the module does with them. `align-nextflow` 0.3.0
+merges them into the preset's, so a 3' library's Salmon arguments need not repeat
+`--noLengthCorrection`, and an extra STAR argument that changes the poly-A clipping is
+refused. Earlier versions replace the preset's string, where extra STAR arguments that leave
+the clipping out are now refused as Salmon's without the flag already were.
 """
 
 from __future__ import annotations
@@ -45,7 +52,7 @@ from stringency_bulkrna.schemas import (
 )
 
 NAME = "stringency-bulkrna"
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 _TOOLS = Path(__file__).parent / "tools"
 
 _EXTRACTORS = {
